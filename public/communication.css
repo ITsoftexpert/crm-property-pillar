@@ -1,0 +1,52 @@
+.vc .opgrid {
+  align-items: start;
+}
+.vc details {
+  border-top: 1px solid #dce6e5;
+  padding: 14px 0;
+  min-width: 0;
+}
+.vc summary {
+  font-weight: 650;
+  cursor: pointer;
+  line-height: 1.8;
+}
+.vc .vc-turn {
+  padding: 14px 16px;
+  background: #f1f7f6;
+  border-radius: 12px;
+  margin-bottom: 14px;
+}
+.vc .vc-turn small {
+  color: #13675b;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+.vc p {
+  white-space: pre-wrap;
+  margin-top: 8px;
+}
+.vc .vc-options,
+.vc .vc-event {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+.vc .vc-event {
+  justify-content: space-between;
+}
+.vc .vc-transcript {
+  max-height: 320px;
+  overflow: auto;
+}
+.vc form[aria-busy] {
+  opacity: 0.55;
+  pointer-events: none;
+}
+.vc input,
+.vc select {
+  min-width: 0;
+  max-width: 100%;
+}

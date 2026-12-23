@@ -1,0 +1,254 @@
+.wf {
+  min-width: 0;
+}
+.wfbar,
+.wfintro,
+.palette,
+.wfzoom,
+.tags {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.wfbar {
+  margin-bottom: 18px;
+}
+.wfbar input {
+  flex: 1;
+  min-width: 160px;
+  font-weight: 600;
+}
+.wf button,
+.wfzoom button {
+  padding: 10px 13px;
+  font-size: 13px;
+}
+.wfbar button.current,
+.wfintro {
+  background: #15374a;
+  color: white;
+}
+.wfbar .ghost {
+  background: white;
+  border-color: #dce4e8;
+}
+.wfintro {
+  justify-content: space-between;
+  padding: 26px;
+  border-radius: 18px;
+  margin-bottom: 24px;
+  background: linear-gradient(110deg, #122f43, #1a5460);
+}
+.wfintro small {
+  color: #92e9d0;
+  letter-spacing: 1.5px;
+  font-size: 11px;
+}
+.wfintro h2 {
+  margin: 6px 0;
+}
+.wfintro p {
+  color: #deeeef;
+  margin: 0;
+}
+.wfintro button {
+  background: #97efd4;
+  color: #0f3642;
+}
+.wfcards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(158px, 1fr));
+  gap: 12px;
+  margin: 0 0 24px;
+}
+.wfcards .tpl {
+  align-items: start;
+  flex-direction: column;
+  background: white;
+  color: #19364a;
+  text-align: left;
+  border: 1px solid #dbe4e9;
+  padding: 17px;
+  gap: 8px;
+}
+.wfcards .tpl:hover,
+.palette button:hover {
+  border-color: #30a18b;
+}
+.wfcards small {
+  font-weight: 400;
+}
+.studio {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 245px;
+  border: 1px solid #d4e1e6;
+  border-radius: 15px;
+  overflow: hidden;
+  background: white;
+}
+.boardpane {
+  min-width: 0;
+}
+.palette,
+.wfzoom {
+  padding: 10px;
+  background: white;
+  gap: 4px;
+}
+.palette button {
+  color: #19364a;
+  background: #f1f6f8;
+  font-size: 12px;
+  padding: 8px;
+  gap: 5px;
+  cursor: grab;
+}
+.wf button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.canvas {
+  height: clamp(460px, 66vh, 760px);
+  overflow: auto;
+  background:
+    radial-gradient(#c9d9df 1px, transparent 1.2px) 0 0/18px 18px,
+    #f3f8fa;
+  border-block: 1px solid #e1e9eb;
+}
+svg.workflowSVG.art {
+  position: static;
+  width: auto;
+  max-width: none;
+  display: block;
+  pointer-events: auto;
+}
+.workflowSVG g {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.workflowSVG text {
+  fill: #607584;
+  font-size: 11px;
+}
+.workflowSVG .stepname {
+  font-size: 14px;
+  font-weight: 650;
+  fill: #113345;
+}
+.inspect {
+  border-left: 1px solid #e1e9eb;
+  padding: 18px;
+  min-width: 0;
+}
+.inspect fieldset {
+  display: grid;
+  gap: 14px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.inspect h3 {
+  margin: 0;
+}
+.inspect textarea {
+  padding: 10px;
+  font: inherit;
+  border: 1px solid #dce4e8;
+  border-radius: 9px;
+  resize: vertical;
+}
+.inspect select,
+.inspect input,
+.inspect textarea,
+.inspect label {
+  width: 100%;
+  min-width: 0;
+}
+.tags button,
+.wfzoom button {
+  font-size: 12px;
+  padding: 6px 8px;
+}
+.wfzoom small {
+  margin-left: 10px;
+  font-weight: 400;
+}
+.wfzoom span {
+  font-size: 12px;
+  min-width: 38px;
+  text-align: center;
+}
+.choices {
+  max-height: 300px;
+  overflow: auto;
+}
+.trace {
+  border-left: 3px solid #319680;
+  padding-left: 12px;
+}
+.trace p {
+  white-space: pre-wrap;
+  margin: 2px 0;
+}
+.audience[hidden] {
+  display: none;
+}
+#wfsearch {
+  margin-bottom: 16px;
+  max-width: 420px;
+}
+@media (max-width: 1100px) {
+  .studio {
+    grid-template-columns: 1fr;
+  }
+  .inspect {
+    border-left: none;
+    border-top: 1px solid #e1e9eb;
+  }
+  .canvas {
+    height: 440px;
+  }
+  .wfbar button {
+    padding: 8px;
+  }
+}
+@media (max-width: 600px) {
+  .canvas {
+    height: 360px;
+  }
+  .wfbar input {
+    order: -1;
+    flex-basis: 100%;
+  }
+  .wfcards {
+    grid-template-columns: 1fr 1fr;
+  }
+  .wfintro {
+    padding: 18px;
+  }
+  .wfbar {
+    gap: 5px;
+  }
+}
+.workflowSVG [data-port] {
+  cursor: crosshair;
+  stroke: white;
+  stroke-width: 1.5;
+}
+.workflowSVG [data-port]:hover {
+  stroke: #0d7466;
+  stroke-width: 3;
+}
+#wire {
+  pointer-events: none;
+  fill: none;
+  stroke: #0d7466;
+  stroke-width: 2;
+  stroke-dasharray: 5 3;
+}
+.choices [hidden] {
+  display: none;
+}

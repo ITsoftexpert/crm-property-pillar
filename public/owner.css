@@ -1,0 +1,286 @@
+.business {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 17px;
+}
+.business article {
+  padding: 20px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.business h3,
+.business p {
+  margin: 0;
+}
+.business p {
+  font-size: 14px;
+  line-height: 1.6;
+}
+.binav,
+.biTitle,
+.biPrompts,
+.briefLinks,
+.business footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.binav > div {
+  flex: 1;
+}
+.business button {
+  padding: 9px 13px;
+  font-size: 13px;
+}
+.binav .ghost {
+  background: white;
+  border-color: #dce4ea;
+}
+.biOn {
+  background: #16394d;
+}
+.business .briefHero {
+  position: relative;
+  padding: 24px 26px;
+  color: white;
+  background:
+    radial-gradient(
+      circle at 89% 139%,
+      #3a9c8d55 0 18%,
+      transparent 18.2% 23%,
+      #6cd6c023 23.2% 32%,
+      transparent 32.2%
+    ),
+    linear-gradient(110deg, #112e44, #14545e);
+}
+.briefHero small,
+.ceo small:first-child {
+  font-size: 11px;
+  letter-spacing: 1.5px;
+  color: #92e5d2;
+}
+.briefHero h2 {
+  font-size: 26px;
+  letter-spacing: -0.7px;
+}
+.briefHero p {
+  color: #ebf4fb;
+  font-size: 15px;
+  margin: 10px 0 16px;
+  max-width: 740px;
+}
+.briefHero select {
+  background: #ffffff0f;
+  color: #f5fbff;
+  border-color: #ffffff40;
+}
+.briefHero option {
+  color: #173349;
+}
+.briefHero .ghost {
+  background: #ffffff17;
+  color: white;
+  border-color: #ffffff24;
+}
+.biTitle {
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.biTitle > div {
+  flex: 1;
+  min-width: min(180px, 100%);
+}
+.biTitle select {
+  padding: 8px 11px;
+  max-width: 100%;
+}
+.biTitle p {
+  margin-top: 4px;
+}
+.biMetrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 13px;
+}
+.biMetrics strong {
+  display: block;
+  font-size: clamp(18px, 1.75vw, 29px);
+  letter-spacing: -0.8px;
+  margin: 5px 0;
+  color: #12334b;
+  font-variant-numeric: tabular-nums;
+}
+.biMetrics span {
+  font-size: 12px;
+  color: #6b8091;
+}
+.biMetrics article:nth-child(2) strong {
+  color: #0c7669;
+}
+.biMetrics article:nth-child(3) strong {
+  color: #a75532;
+}
+.biPair {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: 16px;
+}
+svg.art.trendGraph {
+  display: block;
+  position: static;
+  pointer-events: auto;
+  width: 100%;
+  height: auto;
+}
+.trendGraph g {
+  cursor: pointer;
+}
+.trendGraph g:hover circle {
+  fill: #123e4a;
+}
+.business .biChart > small {
+  display: block;
+  text-align: center;
+  margin-top: 10px;
+}
+.biAttention button {
+  margin-top: 10px;
+  justify-content: flex-start;
+  text-align: left;
+  line-height: 1.45;
+  width: 100%;
+  font-weight: 500;
+  background: #f1f6f8;
+}
+.biAttention button:first-of-type {
+  background: #fff4e5;
+  color: #894627;
+}
+.biScroll {
+  max-width: 100%;
+  overflow: auto;
+  margin: 10px 0;
+}
+.business table {
+  width: 100%;
+  font-size: 14px;
+  border-collapse: collapse;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.business th,
+.business td {
+  padding: 13px 14px;
+  border-bottom: 1px solid #edf1f4;
+}
+.business th {
+  color: #5d7385;
+  background: #f3f7f9;
+  font-size: 12px;
+}
+.business td:first-child,
+.business th:first-child {
+  text-align: left;
+  font-weight: 600;
+}
+.business tr:hover {
+  background: #f7fafb;
+}
+.ceo small:first-child {
+  color: #0d7a6d;
+}
+.ceo form {
+  display: flex;
+  gap: 10px;
+  margin: 14px 0;
+}
+.ceo input {
+  flex: 1;
+  min-width: 0;
+}
+.ceo button {
+  white-space: nowrap;
+}
+.biPrompts button {
+  background: #edf6f5;
+  color: #205c58;
+  padding: 7px 10px;
+  font-weight: 500;
+}
+.biAnswer {
+  margin-top: 16px;
+  padding: 16px;
+  background: #f4f8fa;
+  border-radius: 12px;
+}
+.biAnswer p {
+  white-space: pre-wrap;
+  color: #203c51;
+  margin: 6px 0;
+}
+.business footer {
+  font-size: 13px;
+}
+.business footer button {
+  font-size: 12px;
+  background: transparent;
+  color: #106f62;
+}
+@media (max-width: 1160px) {
+  .biMetrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .biPair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 630px) {
+  .business {
+    gap: 12px;
+  }
+  .business article,
+  .business .briefHero {
+    padding: 15px;
+  }
+  .binav {
+    gap: 6px;
+  }
+  .binav > div {
+    display: none;
+  }
+  .business button {
+    font-size: 12px;
+    padding: 8px 9px;
+  }
+  .biMetrics {
+    gap: 9px;
+  }
+  .biMetrics strong {
+    font-size: 17px;
+  }
+  .biMetrics span {
+    font-size: 11px;
+  }
+  .business p {
+    font-size: 13px;
+  }
+  .biTitle {
+    align-items: flex-start;
+  }
+  .biTitle > div {
+    min-width: 100%;
+  }
+  .business .ceo form {
+    gap: 6px;
+  }
+  .ceo input {
+    padding: 10px;
+  }
+}
+#plan39,#fields39{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr));gap:10px;margin:14px 0;align-items:end}
+#plan39 input,#fields39 select,#fields39 input:not([type=checkbox]){width:100%;min-width:0;box-sizing:border-box}
+.ceo summary{cursor:pointer;font-weight:600;margin:14px 0}.biAnswer{overflow-wrap:anywhere}

@@ -1,0 +1,58 @@
+services:
+  crm:
+    build: .
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:57121:57120"
+    environment:
+      CRM_ORIGIN: ${CRM_ORIGIN:?set canonical HTTPS origin}
+      PILLAR_HELP_WHISPER_DIR: "${PILLAR_HELP_WHISPER_DIR:-}"
+      PILLAR_HELP_MODEL: "${PILLAR_HELP_MODEL:-qwen3:4b}"
+      PILLAR_MODEL_ORIGIN: "${PILLAR_MODEL_ORIGIN:-http://127.0.0.1:11434}"
+      CRM_PRODUCT_NAME: "${CRM_PRODUCT_NAME:-Pillar}"
+      CRM_TRIAL_DAYS: "${CRM_TRIAL_DAYS:-14}"
+      CRM_PG_FILE: /run/secrets/postgres
+      CRM_MFA_FILE: /run/secrets/mfa
+      CRM_GOOGLE_FILE: /run/secrets/google
+      CRM_BILLING_FILE: /run/secrets/billing
+      CRM_EMAIL_FILE: /run/secrets/email
+      CRM_BACKUP_KEY_FILE: /run/secrets/backup
+    volumes:
+      - pilot:/srv/pillar/.private
+    secrets:
+      - postgres
+      - mfa
+      - google
+      - billing
+      - email
+      - backup
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('node:http').get({hostname:'127.0.0.1',port:57120,path:'/readyz',headers:{Host:new URL(process.env.CRM_ORIGIN).host}},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:size=32m
+    mem_limit: 1g
+    pids_limit: 64
+secrets:
+  postgres:
+    file: ${POSTGRES_PATH:?set verified TLS PostgreSQL client configuration}
+  mfa:
+    file: ${MFA_PATH:?set separate 32 byte MFA encryption key file}
+  google:
+    file: ${GOOGLE_PATH:?set Google OAuth client JSON path or JSON null file}
+  billing:
+    file: ${BILLING_PATH:?set provider settings JSON path or empty JSON object file}
+  email:
+    file: ${EMAIL_PATH:?set external platform email JSON path}
+  backup:
+    file: ${KEY_PATH:?set external binary key path}
+volumes:
+  pilot:

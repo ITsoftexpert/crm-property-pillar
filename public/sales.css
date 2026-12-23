@@ -1,0 +1,130 @@
+.inbox {
+  display: grid;
+  grid-template-columns: minmax(215px, 29%) minmax(0, 1fr);
+  align-items: start;
+  gap: 18px;
+}
+.kb {
+  padding: 16px;
+  margin-bottom: 15px;
+  max-height: 400px;
+  overflow: auto;
+}
+.kb > button {
+  width: 100%;
+  justify-content: space-between;
+  text-align: left;
+  margin-bottom: 7px;
+  overflow-wrap: anywhere;
+}
+.kb small {
+  display: block;
+  margin-top: 4px;
+}
+.kb .chosen {
+  background: #10394a;
+  color: white;
+}
+.chosen small {
+  color: #aadbd7;
+}
+.kb p,
+.chat p,
+summary {
+  font-size: 13px;
+}
+.chat {
+  padding: 18px;
+  overflow-wrap: anywhere;
+  position: relative;
+}
+.chat[aria-busy="true"]:after {
+  content: "Processing locally…";
+  position: absolute;
+  bottom: 8px;
+  left: 20px;
+  color: #007769;
+  font-size: 12px;
+}
+.messages {
+  height: clamp(285px, 43vh, 590px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+  background: #f1f6f6;
+  border-radius: 12px;
+  gap: 12px;
+  margin: 14px 0;
+}
+.bubble {
+  align-self: flex-end;
+  white-space: pre-wrap;
+  background: #cef3e7;
+  border-radius: 15px 15px 2px 15px;
+  padding: 12px 15px;
+  max-width: 88%;
+  font-size: 14px;
+}
+.bubble small {
+  font-size: 10px;
+  display: block;
+  margin-bottom: 4px;
+}
+.messages > .bubble:first-child {
+  margin-top: auto;
+}
+.bubble.Buyer {
+  align-self: flex-start;
+  background: white;
+  border-radius: 15px 15px 15px 2px;
+}
+.bubble.System {
+  background: #ffedce;
+}
+.voice {
+  cursor: pointer;
+  color: #10776b;
+  font-weight: 600;
+}
+.voice input {
+  max-width: 200px;
+  padding: 3px;
+  border: 0;
+  font-size: 12px;
+}
+.empty {
+  padding: 55px 7%;
+}
+summary {
+  cursor: pointer;
+  color: #147564;
+}
+dialog textarea {
+  width: 100%;
+  resize: vertical;
+  border-radius: 9px;
+  border: 1px solid #dce4e8;
+  padding: 10px;
+  font: 14px/1.4 inherit;
+}
+@media (max-width: 850px) {
+  .inbox {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .kb {
+    max-height: 175px;
+  }
+  .chat {
+    padding: 12px;
+  }
+  .chat .tools {
+    flex-wrap: wrap;
+  }
+  .chat .tools input {
+    min-width: 0;
+  }
+  .bubble {
+    max-width: 98%;
+  }
+}

@@ -1,0 +1,13 @@
+services:
+  crm:
+    environment:
+      CRM_SOCIAL_FILE: /run/secrets/social
+    secrets:
+      - social
+      - source: channels
+        target: /srv/pillar/.private/channels.json
+secrets:
+  social:
+    file: ${SOCIAL_PATH:?set external social provider JSON path}
+  channels:
+    file: ${CHANNELS_PATH:?set complete workspace channel JSON path or empty object file}

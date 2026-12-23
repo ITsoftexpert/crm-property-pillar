@@ -1,0 +1,13 @@
+services:
+  crm:
+    environment:
+      CRM_INTEGRATIONS_FILE: /run/secrets/integrations
+    secrets:
+      - integrations
+      - source: channels
+        target: /srv/pillar/.private/channels.json
+secrets:
+  integrations:
+    file: ${INTEGRATIONS_PATH:?set private connector JSON path}
+  channels:
+    file: ${CHANNELS_PATH:?set private messaging JSON path}

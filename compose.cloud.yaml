@@ -1,0 +1,36 @@
+services:
+  crm:
+    environment:
+      CRM_ENV: ${CRM_ENV:-production}
+      CRM_VENDORS_FILE: /run/secrets/vendors
+      CRM_BACKUP_DIR: /srv/pillar/.private/backups
+    secrets:
+      - vendors
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+  edge:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      crm:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      CRM_DOMAIN: ${CRM_DOMAIN:?set public domain}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    logging: *logging
+secrets:
+  vendors:
+    file: ${VENDORS_PATH:?set private vendor JSON path}
+volumes:
+  caddy_data:
+  caddy_config:

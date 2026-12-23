@@ -1,0 +1,229 @@
+.opwrap {
+  min-width: 0;
+  --brand: #106d60;
+}
+.opwrap article {
+  min-width: 0;
+  padding: 22px;
+  margin: 0 0 18px;
+  overflow-wrap: anywhere;
+}
+.opwrap h3,
+.opwrap p {
+  margin: 0 0 12px;
+}
+.opwrap p {
+  color: #536d7d;
+  line-height: 1.55;
+}
+.opgrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.opgrid > div,
+.opform label,
+.opform > * {
+  min-width: 0;
+}
+.opwrap form.opform {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
+  align-items: end;
+  gap: 12px;
+  width: 100%;
+  margin: 14px 0;
+}
+.opwrap .opform input,
+.opform textarea,
+.opform select {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 10px;
+  font: inherit;
+  border: 1px solid #ccdbe1;
+  border-radius: 8px;
+  background: white;
+  color: #142e42;
+}
+.opform textarea {
+  resize: vertical;
+}
+.opwrap .opform input[type="checkbox"] {
+  width: auto;
+}
+.opwrap .opform input[type="color"] {
+  padding: 2px;
+  height: 42px;
+}
+.opwrap .opform .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.opwrap .opform label {
+  font-size: 13px;
+  color: #37556a;
+  display: grid;
+  gap: 6px;
+}
+.opwrap button,
+.opwrap a {
+  font-weight: 600;
+  font-size: 14px;
+}
+.opwrap a {
+  color: var(--brand);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+.opwrap button:not(.ghost) {
+  background: var(--brand);
+}
+.opbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  background: linear-gradient(120deg, #102f42, #125e5d);
+  color: white;
+  padding: 24px;
+  border-radius: 15px;
+}
+.opbar h2 {
+  color: white;
+  margin: 6px 0 0;
+  font-size: 26px;
+}
+.opbar small {
+  color: #a7e7d7;
+  letter-spacing: 1.8px;
+}
+.opnav,
+.opactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+.opnav {
+  margin: 16px 0 22px;
+}
+.opnav button,
+.opactions button {
+  padding: 9px 13px;
+}
+.oprow {
+  padding: 14px 0;
+  border-top: 1px solid #e3ebee;
+  display: block;
+}
+.oprow p {
+  font-size: 13px;
+  margin: 4px 0 8px;
+}
+.opwrap summary {
+  padding: 12px 0;
+  cursor: pointer;
+  color: var(--brand);
+  font-weight: 650;
+}
+.opwrap details {
+  border-top: 1px solid #e3ebee;
+}
+.opwrap img {
+  max-width: 100%;
+}
+.opwrap .opempty {
+  padding: 20px;
+  text-align: center;
+  background: #f5f8fa;
+  border-radius: 10px;
+}
+@media (max-width: 1080px) {
+  .opgrid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .opwrap article {
+    padding: 16px;
+  }
+  .opnav button {
+    font-size: 13px;
+    padding: 9px;
+  }
+  .opbar {
+    padding: 16px;
+  }
+}
+.projectPage {
+  margin: auto;
+  max-width: 1120px;
+  padding: 22px 4vw;
+}
+.projectPage .projectHero {
+  background: var(--brand);
+  padding: clamp(24px, 6vw, 64px);
+  margin: 12px 0 24px;
+  border-radius: 20px;
+  color: white;
+  overflow-wrap: anywhere;
+}
+.projectHero h1 {
+  margin: 14px 0;
+  font-size: clamp(29px, 5vw, 50px);
+  color: white;
+}
+.projectPage .projectHero p,
+.projectHero small,
+.projectHero a {
+  color: white;
+  max-width: 72ch;
+}
+.projectHero .opactions {
+  gap: 22px;
+  margin-top: 22px;
+}
+.projectHero img {
+  width: 84px;
+  background: white;
+  border-radius: 8px;
+}
+.projectPage .opactions {
+  margin-bottom: 12px;
+}
+.projectPage canvas {
+  width: 100%;
+  max-width: 320px;
+  border-radius: 16px;
+}
+.projectPage [data-erp="login"] {
+  grid-template-columns: 1fr;
+}
+.projectPage output {
+  font-weight: 600;
+  color: #146859;
+}
+.projectPage dialog {
+  max-width: 90vw;
+}
+.projectPage [role="status"] {
+  font-size: 14px;
+}
+
+body aside.publicFAQ {
+  position: static;
+  display: block;
+  background: white;
+  color: #113c39;
+  width: auto;
+  max-width: 1000px;
+  margin: 12px auto;
+  padding: 24px;
+  height: auto;
+}
+
+.receipt37 {overflow-wrap: anywhere;}

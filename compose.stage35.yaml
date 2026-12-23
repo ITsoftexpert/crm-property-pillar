@@ -1,0 +1,48 @@
+services:
+  db:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    network_mode: none
+    command: ["postgres","-c","listen_addresses=","-c","unix_socket_directories=/var/run/postgresql"]
+    environment:
+      POSTGRES_DB: pillar_test
+      POSTGRES_PASSWORD_FILE: /run/secrets/dbroot
+      POSTGRES_INITDB_ARGS: "--auth-local=scram-sha-256 --auth-host=reject"
+    secrets:
+      - dbroot
+      - dbapp
+    volumes:
+      - stage_db:/var/lib/postgresql/data
+      - stage_socket:/var/run/postgresql
+      - ./stage35-db.sh:/docker-entrypoint-initdb.d/10-role.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -h /var/run/postgresql -U postgres -d pillar_test"]
+      interval: 5s
+      retries: 20
+      timeout: 4s
+  crm:
+    environment:
+      CRM_ENV: staging
+      PILLAR_AI: ${PILLAR_AI:-off}
+      PILLAR_MODEL_ORIGIN: ${PILLAR_MODEL_ORIGIN:-http://model:11434}
+      PILLAR_HELP_WHISPER_DIR: "${PILLAR_HELP_WHISPER_DIR:-}"
+      PILLAR_HELP_MODEL: ${PILLAR_HELP_MODEL:-qwen3:4b}
+      PILLAR_MODEL: ${PILLAR_MODEL:-qwen2.5:1.5b}
+    volumes:
+      - stage_socket:/var/run/postgresql:ro
+    depends_on:
+      db:
+        condition: service_healthy
+  edge:
+    environment:
+      STAGE_CLIENT: ${STAGE_CLIENT:?tester IP required}
+    volumes:
+      - ./Caddyfile.stage35:/etc/caddy/Caddyfile:ro
+secrets:
+  dbroot:
+    file: ${STAGE_DIR}/dbroot
+  dbapp:
+    file: ${STAGE_DIR}/dbapp
+volumes:
+  stage_db:
+  stage_socket:

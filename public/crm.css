@@ -1,0 +1,200 @@
+.sales,
+.sales * {
+  min-width: 0;
+}
+.tools,
+.line,
+.stats {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.tools > :first-child,
+.line > div {
+  flex: 1;
+}
+.tools p,
+.tools h3 {
+  margin: 0;
+  min-width: 165px;
+}
+.tools button,
+.sales button,
+.board select {
+  padding: 9px 12px;
+  font-size: 13px;
+}
+.sales .tools input {
+  min-width: 155px;
+  max-width: 400px;
+}
+.stats {
+  background: white;
+  border: 1px solid #e1e8ec;
+  border-radius: 15px;
+  padding: 18px;
+  gap: 18px;
+  margin-bottom: 25px;
+}
+.stats div {
+  flex: 1;
+  min-width: 118px;
+}
+.stats strong {
+  display: block;
+  font-size: 19px;
+  overflow-wrap: anywhere;
+}
+.board {
+  display: flex;
+  gap: 14px;
+  overflow: auto;
+  padding-bottom: 18px;
+  scroll-snap-type: x proximity;
+}
+.lane {
+  background: #e8eef2;
+  padding: 12px;
+  border-radius: 14px;
+  min-height: 380px;
+  flex: 1 0 225px;
+  scroll-snap-align: start;
+  border-top: 4px solid #63a3cf;
+}
+.lane:nth-child(2) {
+  border-color: #ac91d3;
+}
+.lane:nth-child(3) {
+  border-color: #efa45c;
+}
+.lane:nth-child(4) {
+  border-color: #56b9b0;
+}
+.lane:nth-child(5) {
+  border-color: #d99fa2;
+}
+.lane:nth-child(6) {
+  border-color: #32a276;
+}
+.lane:last-child {
+  border-color: #8898a2;
+}
+.lane h3 {
+  font-size: 15px;
+  margin: 3px 3px 14px;
+}
+.lane span,
+.stock em {
+  float: right;
+}
+.lane article {
+  padding: 15px;
+  margin-top: 10px;
+  cursor: grab;
+  border-radius: 11px;
+}
+.sales .link {
+  background: none;
+  color: #14374b;
+  padding: 5px 0;
+  font-size: 17px;
+  display: block;
+  text-align: left;
+}
+.sales .link:hover {
+  color: #097565;
+  text-decoration: underline;
+}
+.lane select,
+.lane button {
+  margin-top: 8px;
+  width: 100%;
+}
+.lane p,
+.line p {
+  font-size: 13px;
+  margin: 4px 0 8px;
+}
+.line {
+  padding: 18px;
+}
+.line div {
+  min-width: 170px;
+}
+.stockgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(270px, 100%), 1fr));
+  gap: 16px;
+  margin-bottom: 26px;
+}
+.stock .tools {
+  margin: 14px 0 0;
+}
+.stock h2 {
+  font-size: 23px;
+}
+.Held em {
+  background: #fff0d5;
+  color: #86531a;
+}
+.Booked em {
+  background: #e8edf6;
+  color: #385986;
+}
+dialog {
+  color: #173349;
+  border: none;
+  border-radius: 18px;
+  padding: 26px;
+  width: min(440px, 94vw);
+  max-height: 92dvh;
+  overflow-wrap: anywhere;
+}
+dialog::backdrop {
+  background: #102c4066;
+  backdrop-filter: blur(3px);
+}
+dialog form {
+  display: grid;
+  gap: 12px;
+}
+dialog label {
+  min-width: 0;
+}
+.error,
+.due {
+  color: #ac422e;
+}
+.error:empty {
+  display: none;
+}
+.history {
+  max-height: 32vh;
+  overflow: auto;
+}
+@media (max-width: 650px) {
+  .tools p {
+    flex-basis: 100%;
+  }
+  .stats div {
+    min-width: 100px;
+  }
+  .line div {
+    flex-basis: 100%;
+  }
+  .tools small {
+    flex-basis: 100%;
+  }
+}
+@media print {
+  main,
+  dialog button,
+  [role="status"] {
+    display: none;
+  }
+  dialog {
+    position: static;
+  }
+}
