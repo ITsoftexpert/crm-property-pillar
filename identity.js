@@ -140,18 +140,18 @@ export function identity({ db, run, one, check, now, key, google, origin }) {
     for (const [k, v] of attempts)
       if (v.at(-1) <= now() - 60000) attempts.delete(k);
   }
-  const redirect = origin + "/oauth/google";
-  const client =
-    google && new OAuth2Client(google.clientId, google.clientSecret, redirect);
   function start(link) {
     prune();
-    check(client && origin, "Google login is not configured.", 503);
+    const base = typeof origin === "function" ? origin() : origin;
+    check(google && base, "Google login is not configured.", 503);
+    const redirect = base + "/oauth/google";
+    const client = new OAuth2Client(google.clientId, google.clientSecret, redirect);
     check(oauth.size < 500, "Try later.", 429);
     const state = random(),
       nonce = random(),
       verifier = random(),
       cookie = random();
-    oauth.set(cookie, { state, nonce, verifier, link, until: now() + 300000 });
+    oauth.set(cookie, { state, nonce, verifier, link, redirect, until: now() + 300000 });
     return {
       cookie,
       url: client.generateAuthUrl({
@@ -181,6 +181,7 @@ export function identity({ db, run, one, check, now, key, google, origin }) {
     try {
       if (google.testExchange) claims = await google.testExchange(record);
       else {
+        const client = new OAuth2Client(google.clientId, google.clientSecret, record.redirect);
         const { tokens } = await client.getToken({
           code: params.get("code"),
           codeVerifier: record.verifier,

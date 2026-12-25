@@ -1,4 +1,5 @@
-import { platformDelivery } from "./verification.js";
+import { platformDelivery, emailSender } from "./verification.js";
+import { platformEmailPath, readPlatformEmailFile } from "./platform-email-file.js";
 import { paymentMode } from "./providers.js";
 import { readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -121,8 +122,11 @@ export function preflight(env = process.env, dir = ".private/") {
         );
     }
   }
-  const email = json(env.CRM_EMAIL_FILE);
-  requireSetting(email?.from && email.key, "CRM_EMAIL_FILE");
+  const emailFile = platformEmailPath(dir, env.CRM_EMAIL_FILE);
+  let email;
+  try { email = emailFile && readPlatformEmailFile(emailFile); emailSender(email); }
+  catch { requireSetting(false, "CRM_EMAIL_FILE platform email provider"); }
+  requireSetting(email, "CRM_EMAIL_FILE");
   if (email.whatsapp) {
     try {
       platformDelivery(email);

@@ -9,6 +9,7 @@ import { inbound37, adapter, ingest37 } from "./desk37.js";
 import { privacy39, blocked39 } from "./privacy39.js";
 import { OAuth2Client } from "google-auth-library";
 import { permits } from "./monetization.js";
+import { workspaceCalendar } from "./workspace-calendar.js";
 const hash = (x) =>
   createHash("sha256").update(JSON.stringify(x)).digest("hex");
 const mac = (key, raw) => createHmac("sha256", key).update(raw).digest("hex");
@@ -135,6 +136,7 @@ export function integrationHub({
     return permits(f, "lead_aggregator");
   }
   function config(id, k) {
+    if (k === "calendar" && calendarSetup.managed(id)) return calendarSetup.config(id);
     const c = settings[id]?.[k];
     if (
       !c ||
@@ -177,6 +179,7 @@ export function integrationHub({
       c?.version,
       c?.pull === true,
       c?.fields,
+      ...(c?.managed ? ["workspace", c.revision] : []),
       ...(c?.sso === true ? ["sso"] : []),
     ]);
   function enabled(f, d, k) {
@@ -196,6 +199,20 @@ export function integrationHub({
       ? c
       : null;
   }
+  const calendarSetup = workspaceCalendar({ options, ops, firm, one, all, now, tx, check,
+    eligible: f => allowed(f, "calendar"),
+    active: id => !!enabled(firm(id), ctx(firm(id)), "calendar"),
+    toggle: (id, u, on) => {
+      const f = firm(id), d = ctx(f, u), c = config(id, "calendar");
+      check(!on || (allowed(f, "calendar") && c), "Check Calendar setup and workspace plan first.", 409);
+      d.save("connector", "calendar", null, null, { binding: fingerprint("calendar", c), enabled: on, actor: u.id, since: now() }, true);
+    },
+    jobFor: (id, visit) => ctx(firm(id)).rec("bridgeJob", hash(["calendar", fingerprint("calendar", config(id, "calendar")), "visit-" + visit])),
+    retry: (id, u, visit) => {
+      const ref = hash(["calendar", fingerprint("calendar", config(id, "calendar")), "visit-" + visit]);
+      return act(firm(id), u, { op: "retry", ref, confirm: "RETRY" });
+    },
+  });
   async function receive(req, res, path) {
     const [, prefix, rawId, k, extra] = path.split("/");
     check(
@@ -723,6 +740,7 @@ export function integrationHub({
       return {};
     }
     if (b.op === "toggle") {
+      check(k !== "calendar" || !calendarSetup.managed(id), "Use the Google Calendar setup controls for this connection.", 409);
       if (k === "pillar") revoke(id);
       check(names.includes(k));
       const c = config(id, k),
@@ -946,6 +964,7 @@ export function integrationHub({
     if (key === "calendar")
       return tours
         .filter((x) => !d.rec("delete37", x.lead + "-calendar"))
+        .filter((x) => !calendarSetup.managed(id) || calendarSetup.included(id, x))
         .map((x) => [
           "visit-" + x.id,
           { id: x.id, project: x.project, at: x.at, status: x.status },
@@ -991,6 +1010,7 @@ export function integrationHub({
     return result.token;
   }
   async function calendar(c, f, item, job, pull = false) {
+    if (c.managed) return managedCalendar(c, f, item, job);
     const uid = hash([c.calendarId, f.id, job.entity]);
     const url =
       "https://www.googleapis.com/calendar/v3/calendars/" +
@@ -1082,6 +1102,64 @@ export function integrationHub({
     const v = await r.json();
     check(v.id === uid && v.etag);
     return { remote: true, etag: v.etag };
+  }
+  async function managedCalendar(c, f, item, job) {
+    const check = (ok, message, status = 409) => {
+      if (!ok) throw Object.assign(Error(message), { status, calendarSafe: true });
+    };
+    // Keep the existing deterministic visit mapping. Never choose a second ID
+    // after a timeout or conflict; retries reconcile this exact Google event.
+    const uid = hash([c.calendarId, f.id, job.entity]);
+    const base = "https://www.googleapis.com/calendar/v3/calendars/" + encodeURIComponent(c.calendarId) + "/events";
+    const assertCurrent = () => {
+      const current = firm(f.id), cfg = current && enabled(current, ctx(current), "calendar");
+      check(cfg?.managed && cfg.revision === c.revision, "Sync paused or connection changed.", 409);
+      const visit = one("SELECT id,project,at,status FROM tours WHERE firm=? AND id=?", f.id, item.id);
+      check(visit && hash(visit) === hash(item), "Visit changed. Retry to sync the current details.", 409);
+      check(!ctx(current).rec("delete37", one("SELECT lead FROM tours WHERE firm=? AND id=?", f.id, item.id)?.lead + "-calendar"), "This visit is excluded by its privacy settings.", 409);
+    };
+    assertCurrent();
+    const token = await googleToken(c);
+    const request = async (path, method = "GET", body, etag) => {
+      assertCurrent();
+      return transport(path, { method, headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", ...(etag ? { "If-Match": etag } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {}), redirect: "error", signal: AbortSignal.timeout(8000) });
+    };
+    const eventURL = base + "/" + uid;
+    const owned = value => value.id === uid && value.extendedProperties?.private?.pillarWorkspace === String(f.id) && value.extendedProperties?.private?.pillarVisit === String(item.id) && !value.attendees?.length && !value.recurrence && value.etag;
+    let response = await request(eventURL + "?fields=id,etag,status,attendees,recurrence,extendedProperties");
+    let remote = null;
+    if (response.ok) {
+      remote = await response.json();
+      if (item.status !== "Scheduled" && remote.id === uid && remote.status === "cancelled") return { remote: false };
+      check(owned(remote), "An event conflict needs review. Pillar did not change the existing event.", 409);
+    } else check([404, 410].includes(response.status), "Calendar access failed. Check the connection, then retry sync.", 502);
+    if (item.status !== "Scheduled") {
+      if (!remote || remote.status === "cancelled") return { remote: false };
+      response = await request(eventURL + "?sendUpdates=none", "DELETE", undefined, remote.etag);
+      check(response.ok || [404, 410].includes(response.status), "Cancellation conflicted with a Google change. Retry sync.", 409);
+      return { remote: false };
+    }
+    check(remote?.status !== "cancelled", "This Google event was deleted outside Pillar. Review it before reconnecting this visit.", 409);
+    const event = { id: uid, summary: "Site visit " + item.id + " · project " + item.project, visibility: "private",
+      start: { dateTime: new Date(item.at).toISOString() }, end: { dateTime: new Date(item.at + 3600000).toISOString() },
+      reminders: { useDefault: false }, guestsCanInviteOthers: false, guestsCanSeeOtherGuests: false,
+      extendedProperties: { private: { pillarWorkspace: String(f.id), pillarVisit: String(item.id) } } };
+    response = remote
+      ? await request(eventURL + "?sendUpdates=none", "PUT", event, remote.etag)
+      : await request(base + "?sendUpdates=none", "POST", event);
+    if (!remote && response.status === 409) {
+      // An earlier ambiguous create may already have succeeded.
+      const found = await request(eventURL);
+      check(found.ok, "Event creation is uncertain. Retry sync to reconcile it.", 409);
+      remote = await found.json();
+      check(owned(remote) && remote.status !== "cancelled", "An event conflict needs review. No duplicate event was created.", 409);
+      response = await request(eventURL + "?sendUpdates=none", "PUT", event, remote.etag);
+    }
+    check(response.ok, "Google did not confirm the update. Check connection and retry sync; Pillar will reuse the same event.", 502);
+    const result = await response.json();
+    check(result.id === uid && result.etag, "Update outcome uncertain. Retry sync to reconcile it.", 502);
+    return { remote: true, etag: result.etag, error: "" };
   }
   async function send(f, d, k, c, job, value) {
     if (k === "calendar") return calendar(c, f, value, job);
@@ -1183,11 +1261,11 @@ export function integrationHub({
         )
           tx(() => invoices(f, d));
         if (d.many("case39").length) tx(() => cases(f, d).tick());
-        if (!options.origin && !options.transport) continue;
         for (const key of destinations) {
-          if (!settings[id]?.[key]) continue;
+          if (!settings[id]?.[key] && !(key === "calendar" && calendarSetup.managed(id))) continue;
           const c = enabled(f, d, key);
           if (!c) continue;
+          if (!options.origin && !options.transport && !c.managed) continue;
           const binding = fingerprint(key, c);
           const jobs = new Map(d.many("bridgeJob").map((x) => [x.ref, x]));
           let pull = null,
@@ -1249,11 +1327,13 @@ export function integrationHub({
             let result;
             try {
               result = await send(f, d, key, c, job, value);
-            } catch {}
+            } catch (error) {
+              if (c.managed) result = { failed: true, error: error.calendarSafe ? error.message : "Google did not confirm sync. Check the connection and retry this visit safely." };
+            }
             tx(() =>
               d.update("bridgeJob", job, {
                 ...result,
-                status: result?.waiting
+                status: result?.failed ? "Review" : result?.waiting
                   ? "Waiting"
                   : result
                     ? "Accepted"
@@ -1346,5 +1426,6 @@ export function integrationHub({
       )
     );
   }
-  return { act, role, clear, receive, tick, redeem, activeSession };
+  return { act, role, clear, receive, tick, redeem, activeSession,
+    calendarAct: calendarSetup.act, calendarCallback: calendarSetup.callback };
 }

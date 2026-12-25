@@ -29,6 +29,7 @@ import { pgSettings } from "./database.js";
 import { schedulePG } from "./pg-backup.js";
 import { billing } from "./billing.js";
 import { identity } from "./identity.js";
+import { googleSignInOrigin, readGoogleSettings } from "./google-signin.js";
 import { postgres } from "./pg-store.js";
 import {
   verification,
@@ -42,6 +43,11 @@ import { daily } from "./backup.js";
 import { workforce } from "./workforce.js";
 import { insights, routeQuestion } from "./insights.js";
 import { workflows } from "./workflows.js";
+import { workspaceEmail, loadWorkspaceEmailKey } from "./workspace-email.js";
+import { workspaceWhatsApp } from "./workspace-whatsapp.js";
+import { platformSignupSettings } from "./platform-signup.js";
+import { platformPasskeys } from "./platform-passkeys.js";
+import { platformEmailPath, readPlatformEmailFile } from "./platform-email-file.js";
 import { sales } from "./sales.js";
 import { classify, extract, helpAssistant } from "./intelligence.js";
 import { whatsapp } from "./whatsapp.js";
@@ -50,7 +56,7 @@ import { DatabaseSync } from "node:sqlite";
 import { randomBytes, createHash, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { createServer } from "node:http";
-import { mkdirSync, readFileSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const DAY = 86400000,
@@ -76,6 +82,9 @@ function email(x) {
 }
 export function app(path, now = Date.now, options = {}) {
   const external = options.origin;
+  const signupSettings = platformSignupSettings({ path: options.platformSignupPath,
+    key: options.mfaKey, legacy: options.platformSignupConfig, transport: options.transport });
+  if (signupSettings.hasSaved()) options.signupDelivery = signupSettings.delivery();
   const trialDays = options.trialDays ?? 14;
   const product = options.product ?? "Pillar";
   if (!Number.isInteger(trialDays) || trialDays < 0 || trialDays > 365)
@@ -170,8 +179,11 @@ export function app(path, now = Date.now, options = {}) {
     check,
     key: options.mfaKey,
     google: options.google,
-    origin: external,
+    origin: () => googleSignInOrigin(external, server.address()),
   });
+  const passkeys = platformPasskeys({ db, all, one, run, tx, now, check });
+  const enrollmentGuards = new Map();
+  const enrollmentRates = new Map();
   const packages = monetization({ one, all, run, check, now, audit, options });
   const pay = billing({
     packages,
@@ -242,6 +254,10 @@ export function app(path, now = Date.now, options = {}) {
       check,
       transport: options.transport,
       config,
+      onStatus: status => options.workspaceWA?.status(config.firm, config.number, status),
+      dispatchTemplates: () => options.workspaceWA?.dispatch(config.firm),
+      current: () => options.workspaceWA?.current(config.firm, config.number, config.token) ?? true,
+      canReply: phone => options.workspaceWA?.aiAllowed(config.firm, phone) ?? true,
       receive: async (id, b, ext, number) => {
         const forward =
           config.vaultSender === b.phone &&
@@ -272,6 +288,7 @@ export function app(path, now = Date.now, options = {}) {
           const u = { id: null };
           const crm = erp.workspace(id, u, false, team, f);
           if (forward) return ops.context(f, u, false, crm).intake(ext, model);
+          Object.assign(b, options.workspaceWA?.inbound(id, b.phone, b.contextMessage) || {});
           const result = ai
             .workspace(f, u, false, team, crm)
             .act(b, model, ext);
@@ -290,6 +307,11 @@ export function app(path, now = Date.now, options = {}) {
               b.phone,
               number,
             );
+          if (result.id && (b.projectContext || b.requireProjectChoice || b.projectUnavailable)) {
+            const lead = one("SELECT lead FROM threads WHERE firm=? AND id=?", id, result.id)?.lead;
+            const project = b.projectContext && one("SELECT name FROM items WHERE firm=? AND id=? AND kind='projects'", id, b.projectContext);
+            if (lead) ops.context(f, u, false, crm).note(lead, "WhatsApp conversation linked · " + (project?.name || "project clarification required"));
+          }
         });
       },
     });
@@ -517,6 +539,8 @@ export function app(path, now = Date.now, options = {}) {
     generate: options.writeCreative || writeCreative,
     charge: ai.debit,
   });
+  options.localVoiceTestRuntime = !external && !options.staging && !options.postgres && db instanceof DatabaseSync &&
+    process.env.NODE_ENV !== "production" && !["staging", "production"].includes(process.env.CRM_ENV);
   const comm = communication({
     one,
     all,
@@ -531,7 +555,9 @@ export function app(path, now = Date.now, options = {}) {
     erp,
     ops,
   });
+  const workspaceMail = workspaceEmail({ options, ops, firm, one, all, run, tx, now, audit });
   const flow = workflows({
+    workspaceEmail: workspaceMail,
     quotePDF: async (job) => {
       const f = firm(job.firm);
       if (job.event !== "QuoteReady" || !permits(f, "microsite_costsheet"))
@@ -593,6 +619,11 @@ export function app(path, now = Date.now, options = {}) {
     numbers,
     tenants,
     makeWA,
+  });
+  options.workspaceWA = workspaceWhatsApp({ options, ops, firm, one, all, run, tx, now, check,
+    normalize: value => { const digits = String(value || "").replace(/[\s()+-]/g, ""); return digits.length === 10 ? "91" + digits : digits; },
+    canInstall: (id, number) => (!numbers.has(number) || numbers.get(number) === id) && (!options.inboxFor(id) || options.inboxFor(id).number === number),
+    install: (id, config) => { check(!numbers.has(config.number) || numbers.get(config.number) === id, "WhatsApp sender is assigned to another workspace.", 409); numbers.set(config.number, id); tenants.set(id, { config, client: makeWA(config) }); },
   });
   const bridge = integrationHub({
     options,
@@ -664,10 +695,10 @@ export function app(path, now = Date.now, options = {}) {
       "CREATE TABLE IF NOT EXISTS signup_contacts(uid BIGINT PRIMARY KEY REFERENCES users,phone TEXT UNIQUE NOT NULL,verified BIGINT NOT NULL,mode TEXT NOT NULL,ref TEXT UNIQUE NOT NULL,tries BIGINT NOT NULL,due BIGINT NOT NULL,status TEXT NOT NULL)",
     );
   }
-  const signup =
-    options.signupDelivery &&
+  const makeSignup = (send) =>
+    send &&
     registration({
-      send: options.signupDelivery,
+      send,
       now,
       check,
       run,
@@ -675,6 +706,7 @@ export function app(path, now = Date.now, options = {}) {
       product,
       origin: external,
     });
+  let signup = makeSignup(options.signupDelivery);
   const sendWelcomes = () =>
     signup?.flush().catch(() => console.error("Welcome queue unavailable"));
   async function auth(action, b, cookie) {
@@ -715,7 +747,9 @@ export function app(path, now = Date.now, options = {}) {
       );
       check(!old, "Account already exists. Sign in instead.", 409);
       if (!b.invite) field(b.company);
-      proof = await signup.verify(e, b, g);
+      const engine = signup;
+      proof = await engine.verify(e, b, g);
+      check(engine === signup, "Signup settings changed. Restart registration.", 409);
       if (proof.challenge) return proof;
     }
     if (
@@ -863,6 +897,44 @@ export function app(path, now = Date.now, options = {}) {
         linked: security.linked(u.id),
         emailOTP: !!verify,
       };
+      if (action === "passkey") {
+        check(u.admin, "Platform Super Admin access required.", 403);
+        check(model.local === true && model.origin === "http://localhost:" + server.address().port,
+          "Open http://localhost:" + server.address().port + "/signup-delivery and sign in to use Windows Hello.", 403);
+        const authorize = () => check(one("SELECT u.id FROM users u JOIN sessions s ON s.user=u.id WHERE s.hash=? AND u.id=? AND u.admin=1 AND s.expires>?", h, u.id, now()), "Sign in again as Platform Super Admin.", 401);
+        if (b.op === "enroll-options") {
+          for (const [uid, rate] of enrollmentRates) if (rate.until <= now()) enrollmentRates.delete(uid);
+          for (const [session, guard] of enrollmentGuards) if (guard.until <= now()) enrollmentGuards.delete(session);
+          const rate = enrollmentRates.get(u.id) || { count: 0, until: now() + 60000 };
+          check(rate.count++ < 5 && enrollmentRates.size < 500, "Wait one minute before retrying Windows Hello setup.", 429);
+          enrollmentRates.set(u.id, rate);
+          check(typeof b.password === "string" && b.password.length >= 12 && b.password.length <= 128, "Enter your current admin password.", 400);
+          const row = one("SELECT salt,hash FROM users WHERE id=?", u.id);
+          return async () => {
+            authorize();
+            check(timingSafeEqual(await derive(b.password, row.salt), row.hash), "Incorrect admin password.", 403);
+            authorize();
+            tx(() => {
+              if (passkeys.state(u.id).hasPasskey) passkeys.consume(h, u.id, b.passkeyProof, { op: "enroll" });
+              else if (security.factor(u.id)) security.verify(u, b.otp);
+            });
+            const factor = security.factor(u.id)?.sealed || null;
+            const result = await passkeys.options(h, u, b, model.origin, authorize);
+            enrollmentGuards.set(h, { uid: u.id, until: now() + 120000, factor });
+            return result;
+          };
+        }
+        if (b.op === "auth-options") {
+          check(b.intent && ["save", "save-email", "test", "enroll"].includes(b.intent.op), "Choose a valid Windows Hello action.", 400);
+          return () => passkeys.options(h, u, b, model.origin, authorize);
+        }
+        check(["enroll-finish", "auth-finish"].includes(b.op), "Unknown passkey action.", 400);
+        if (b.op === "enroll-finish") {
+          const guard = enrollmentGuards.get(h); enrollmentGuards.delete(h);
+          check(guard && guard.uid === u.id && guard.until > now() && guard.factor === (security.factor(u.id)?.sealed || null), "Restart Windows Hello setup.", 403);
+        }
+        return () => passkeys.finish(h, u, b, authorize);
+      }
       const employee = !u.admin && !!packages.employee(u.id);
       if (action === "security") {
         check(reauth === u.id, "Confirm your current password.", 403);
@@ -912,10 +984,10 @@ export function app(path, now = Date.now, options = {}) {
       }
       if (options.requireAdminMFA && (u.admin || employee) && !u.security.mfa) {
         check(
-          action === "state",
+          action === "state" || (u.admin && action === "signupdelivery" && b.op === "state"),
           "Set up your authenticator before continuing.",
         );
-        return { u, setup: true };
+        if (action === "state") return { u, setup: true };
       }
       if (action === "state") {
         u.tour = readTour(u.id, id);
@@ -1008,6 +1080,29 @@ export function app(path, now = Date.now, options = {}) {
       if (action === "googlelink") return security.start(h);
       if (employee && action === "delivery") return packages.manage(u, b);
       if (employee && action === "state") u.agency = packages.board(u);
+      if (action === "signupdelivery") {
+        check(u.admin, "Platform Super Admin access required.", 403);
+        const state = () => ({ ...signupSettings.state(), mfa: !!u.security.mfa, ...passkeys.state(u.id) });
+        if (b.op === "state") return state();
+        check(["save", "save-email", "test"].includes(b.op), "Unknown signup delivery action.", 400);
+        if (b.passkeyProof) passkeys.consume(h, u.id, b.passkeyProof, b);
+        else {
+          check(u.security.mfa, "Set up Windows Hello or an authenticator before changing signup delivery settings.", 403);
+          security.verify(u, b.otp);
+        }
+        if (b.op === "test") {
+          const authorize = () => check(one("SELECT u.id FROM users u JOIN sessions s ON s.user=u.id WHERE s.hash=? AND u.id=? AND u.admin=1 AND s.expires>?", h, u.id, now()), "Sign in again as Platform Super Admin.", 401);
+          const sendTest = signupSettings.test(b, authorize);
+          return async () => { await sendTest(); return state(); };
+        }
+        check(b.op === "save-email" || !options.staging || b.testOnly === true, "Staging requires approved test phone numbers.", 400);
+        const saved = signupSettings.save(b, b.op === "save-email");
+        options.signupDelivery = signupSettings.delivery();
+        signup = makeSignup(options.signupDelivery);
+        features.signupVerification = signup ? "live" : "unavailable";
+        audit(null, u.id, "Updated platform signup delivery settings");
+        return { ...saved, mfa: !!u.security.mfa, ...passkeys.state(u.id) };
+      }
       if (u.admin) {
         if (action === "reconcile") {
           const provider = field(b.provider, 24),
@@ -1394,6 +1489,36 @@ export function app(path, now = Date.now, options = {}) {
           field,
         });
       }
+      if (action === "workspaceemail") {
+        check(owner && b.workspace === id, "Only the current workspace owner can manage email.", 403);
+        check(!options.requireAdminMFA || u.security.mfa || b.op === "state",
+          "Enable the authenticator in Security first.", 403);
+        return workspaceMail.act(id, u, b, () => api("workspaceemail", key, { workspace: id, op: "authorize" }));
+      }
+      if (action === "workspacecalendar") {
+        check(owner && b.workspace === id, "Only the current workspace owner can manage Google Calendar.", 403);
+        check(!options.requireAdminMFA || u.security.mfa || b.op === "state", "Enable the authenticator in Security first.", 403);
+        const result = bridge.calendarAct(id, u, b, h, model.origin);
+        const present = value => ({ ...value, requiresMFA: !!options.requireAdminMFA, mfa: !!u.security.mfa });
+        return typeof result === "function" ? async () => present(await result()) : present(result);
+      }
+      if (action === "buyerportalsms") {
+        check(owner && b.workspace === id, "Only the current workspace owner can manage Buyer Portal SMS.", 403);
+        check(!options.requireAdminMFA || u.security.mfa || b.op === "state", "Enable the authenticator in Security first.", 403);
+        return { ...ops.buyerSMSAct(id, u, b), requiresMFA: !!options.requireAdminMFA, mfa: !!u.security.mfa };
+      }
+      if (action === "workspacewa") {
+        check(owner && b.workspace === id, "Only the current workspace owner can manage WhatsApp.", 403);
+        check(!options.requireAdminMFA || u.security.mfa || b.op === "state", "Enable the authenticator in Security first.", 403);
+        const result = options.workspaceWA.act(id, u, b, model.origin, () => api("workspacewa", key, { workspace: id, op: "authorize" }, { origin: model.origin }));
+        const present = value => ({ ...value, requiresMFA: !!options.requireAdminMFA, mfa: !!u.security.mfa });
+        return typeof result === "function" ? async () => present(await result()) : present(result);
+      }
+      if (action === "localvoice") {
+        check(owner && b.workspace === id, "Only the current workspace owner can manage the local Voice test.", 403);
+        check(["state", "check"].includes(b.op) || model.local === true, "Open the localhost dashboard to configure local Voice testing.", 403);
+        return comm.localVoiceAct(id, u, b);
+      }
       if (action === "vendor") {
         check(owner && b.workspace === id);
         return vendor.act(f, u, b, h);
@@ -1742,12 +1867,20 @@ export function app(path, now = Date.now, options = {}) {
     "/portal.js": ["portal.js", "text/javascript"],
     "/jsqr.js": ["../node_modules/jsqr/dist/jsQR.js", "text/javascript"],
     "/account.js": ["account.js", "text/javascript"],
+    "/platform-passkeys.js": ["platform-passkeys.js", "text/javascript"],
     "/embedded": ["embedded.html", "text/html"],
     "/embedded.js": ["embedded.js", "text/javascript"],
     "/vendor33.js": ["vendor33.js", "text/javascript"],
     "/integrations.js": ["integrations.js", "text/javascript"],
     "/lead-integrations.js": ["lead-integrations.js", "text/javascript"],
+    "/workspace-email.js": ["workspace-email.js", "text/javascript"],
+    "/workspace-calendar.js": ["workspace-calendar.js", "text/javascript"],
+    "/buyer-sms.js": ["buyer-sms.js", "text/javascript"],
+    "/workspace-whatsapp.js": ["workspace-whatsapp.js", "text/javascript"],
+    "/local-voice.js": ["local-voice.js", "text/javascript"],
     "/integrations": ["index.html", "text/html"],
+    "/communication": ["index.html", "text/html"],
+    "/signup-delivery": ["index.html", "text/html"],
     "/help.js": ["help.js", "text/javascript"],
     "/help-content.js": ["help-content.js", "text/javascript"],
     "/help.css": ["help.css", "text/css"],
@@ -1767,7 +1900,8 @@ export function app(path, now = Date.now, options = {}) {
         const v = matches[0].slice(name.length + 1);
         return /^[a-f0-9]{64}$/.test(v) ? v : "";
       };
-      const origin = external || "http://127.0.0.1:" + server.address().port;
+      const localHost = "localhost:" + server.address().port;
+      const origin = external || "http://" + (req.headers.host === localHost ? localHost : "127.0.0.1:" + server.address().port);
       const host = new URL(origin).host;
       res.setHeader("Cache-Control", "no-store");
       res.setHeader("X-Content-Type-Options", "nosniff");
@@ -1797,6 +1931,17 @@ export function app(path, now = Date.now, options = {}) {
             "; Path=/; HttpOnly; SameSite=Lax; Max-Age=300" +
             secure,
         );
+      if (path === "/oauth/calendar") {
+        check(req.method === "GET" && req.headers.host === host);
+        let result = "calendar-error";
+        try {
+          await bridge.calendarCallback(readCookie("pillar_calendar"), new URL(req.url, origin).searchParams, origin);
+          result = "calendar-connected";
+        } catch {}
+        res.writeHead(303, { Location: "/integrations#" + result,
+          "Set-Cookie": "pillar_calendar=; Path=/oauth/calendar; HttpOnly; SameSite=Lax; Max-Age=0" + secure });
+        return res.end();
+      }
       if (
         path === "/readyz" &&
         req.method === "GET" &&
@@ -1835,11 +1980,12 @@ export function app(path, now = Date.now, options = {}) {
         return res.end();
       }
       if (path === "/oauth/google") {
-        check(req.method === "GET" && req.headers.host === host);
+        const googleOrigin = googleSignInOrigin(external, server.address());
+        check(req.method === "GET" && googleOrigin && req.headers.host === new URL(googleOrigin).host);
         try {
           const c = await security.callback(
             oauthCookie,
-            new URL(req.url, origin).searchParams,
+            new URL(req.url, googleOrigin).searchParams,
           );
           setOAuth(c);
           res.writeHead(303, { Location: "/#google" });
@@ -1880,7 +2026,7 @@ export function app(path, now = Date.now, options = {}) {
         return await bridge.receive(req, res, path);
       }
       if (req.url.split("?")[0] === "/whatsapp")
-        return await wa.webhook(req, res);
+        return await (tenants.get(legacy.firm)?.client || wa).webhook(req, res);
       check(req.headers.host === host);
       res.setHeader("Cache-Control", "no-store");
       res.setHeader(
@@ -1994,6 +2140,7 @@ export function app(path, now = Date.now, options = {}) {
               "/api/media",
               "/api/erp",
               "/api/portal",
+              "/api/workspacewa",
               "/api/comm",
               "/api/growth",
               "/api/review",
@@ -2027,9 +2174,13 @@ export function app(path, now = Date.now, options = {}) {
           "Set-Cookie",
           "sid=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0" + secure,
         );
-      if (action === "vendor") {
-        const result = api(action, key, b);
+      if (["vendor", "workspaceemail", "workspacecalendar", "buyerportalsms", "workspacewa", "localvoice", "passkey", "signupdelivery"].includes(action)) {
+        const result = api(action, key, b, { origin, local: !external && ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress) });
         const value = typeof result === "function" ? await result() : result;
+        if (action === "workspacecalendar" && value.oauthCookie) {
+          res.setHeader("Set-Cookie", "pillar_calendar=" + value.oauthCookie + "; Path=/oauth/calendar; HttpOnly; SameSite=Lax; Max-Age=300" + secure);
+          delete value.oauthCookie;
+        }
         return res.end(JSON.stringify(await deliverable(value)));
       }
       check(action !== "coachfacts", "Unknown action.", 404);
@@ -2048,11 +2199,14 @@ export function app(path, now = Date.now, options = {}) {
         );
       }
       if (action === "portal" || action === "erp") {
-        const out = action === "erp" ? api(action, key, b) : await ops.guest(b);
+        const out = action === "erp" ? api(action, key, b) : await ops.guest(b, { address: req.socket.remoteAddress });
         return res.end(JSON.stringify(await deliverable(await out)));
       }
       if (action === "features") return res.end(JSON.stringify(features));
       if (action === "googlestart" || action === "googlelink") {
+        const googleOrigin = googleSignInOrigin(external, server.address());
+        check(googleOrigin && origin === googleOrigin,
+          "Open " + (googleOrigin || "the trusted local Pillar address") + " and sign in there before connecting Google.", 403);
         const result =
           action === "googlelink" ? api(action, key, b) : security.start(null);
         setOAuth(result.cookie);
@@ -2297,6 +2451,15 @@ export function app(path, now = Date.now, options = {}) {
       res.end(
         JSON.stringify({
           error: e.status ? e.message : "Unable to complete request.",
+          ...(req.url === "/api/workspaceemail" && ["sender", "apiKey", "appPassword", "testInbox", "action"].includes(e.emailField) ? { field: e.emailField } : {}),
+          ...(req.url === "/api/portal" && ["name", "phone", "budget"].includes(e.enquiryField) ? { field: e.enquiryField } : {}),
+          ...(req.url === "/api/workspacecalendar" && ["clientId", "clientSecret", "calendarId", "action"].includes(e.calendarField) ? { field: e.calendarField } : {}),
+          ...(req.url === "/api/buyerportalsms" && ["accountSid", "authToken", "sender", "allowedPhones", "action"].includes(e.buyerSMSField) ? { field: e.buyerSMSField } : {}),
+          ...(req.url === "/api/workspacewa" && ["number", "waba", "version", "language", "otpTemplate", "brochureTemplate", "token", "secret", "verify", "allowedPhones", "action"].includes(e.workspaceWAField) ? { field: e.workspaceWAField } : {}),
+          ...(req.url === "/api/localvoice" && ["accountSid", "authToken", "from", "recipient", "callbackOrigin", "action"].includes(e.localVoiceField) ? { field: e.localVoiceField } : {}),
+          ...(req.url === "/api/portal" && ["phone", "code", "action"].includes(e.portalField) ? { field: e.portalField } : {}),
+          ...(req.url === "/api/portal" && Number.isInteger(e.retryAfter) && e.retryAfter > 0 && e.retryAfter <= 3600 ? { retryAfter: e.retryAfter } : {}),
+          ...(req.url === "/api/signupdelivery" && typeof e.signupField === "string" ? { field: e.signupField } : {}),
         }),
       );
     }
@@ -2304,6 +2467,39 @@ export function app(path, now = Date.now, options = {}) {
   server.headersTimeout = 15000;
   server.requestTimeout = 60000;
   server.maxRequestsPerSocket = 500;
+  let voiceCallbackServer;
+  if (comm.localVoiceRuntime) server.on("listening", () => {
+    const address = server.address();
+    if (!address || typeof address === "string" || !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(address.address) || address.port >= 65535) {
+      comm.voiceGateway({ ready: false, error: "The CRM must be bound to loopback for local Voice testing." });
+      return;
+    }
+    const port = address.port + 1;
+    comm.voiceGateway({ port, ready: false, error: "Voice callback listener is starting." });
+    voiceCallbackServer = createServer(async (req, res) => {
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      // This listener has no dashboard, login, static assets or application API.
+      if (req.method !== "POST" || !/^\/voice\/[a-f0-9-]{36}\/(answer|status|\d{1,2})$/.test(req.url.split("?")[0])) {
+        res.writeHead(404); res.end("Voice callback route unavailable."); return;
+      }
+      try { await comm.hook(req, res, true); }
+      catch {
+        if (!res.headersSent) res.writeHead(403, { "Content-Type": "text/plain" });
+        res.end("Voice callback rejected. Check the exact public callback URL and signed request.");
+      }
+    });
+    voiceCallbackServer.headersTimeout = 10000;
+    voiceCallbackServer.requestTimeout = 30000;
+    voiceCallbackServer.maxRequestsPerSocket = 100;
+    voiceCallbackServer.on("error", error => comm.voiceGateway({ ready: false,
+      error: error.code === "EADDRINUSE" ? "Voice callback port " + port + " is in use. Close that local service and restart Pillar." : "Voice callback listener could not start. Restart Pillar and check its local port." }));
+    voiceCallbackServer.listen(port, "127.0.0.1", () => {
+      comm.voiceGateway({ ready: true, error: "" });
+      voiceCallbackServer.unref();
+    });
+  });
   const workforceClock = setInterval(
     () => crew.tick().catch(() => console.error("Workforce scheduler failed")),
     10000,
@@ -2362,7 +2558,8 @@ export function app(path, now = Date.now, options = {}) {
     clearInterval(timer);
     clearInterval(jobs);
     clearInterval(pump);
-    db.close();
+    if (voiceCallbackServer?.listening) voiceCallbackServer.close(() => db.close());
+    else db.close();
   });
   return {
     server,
@@ -2407,11 +2604,29 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       "PostgreSQL settings missing. Refusing to reopen legacy SQLite.",
     );
   const mfaPath = process.env.CRM_MFA_FILE || dir + "mfa.key";
+  // Bootstrap only a fresh local key. Never replace an existing key or generate
+  // a replacement for encrypted authenticator records whose key has been lost.
+  if (!process.env.CRM_ORIGIN && process.env.NODE_ENV !== "production" &&
+      !process.env.CRM_MFA_FILE && process.argv[2] !== "admin" && !existsSync(mfaPath)) {
+    if (existsSync(dir + "platform-signup.json") || existsSync(dir + "platform-signup.json.tests"))
+      throw Error("Restore the existing MFA key before opening encrypted platform signup settings");
+    if (existsSync(dir + "pilot.sqlite")) {
+      const local = new DatabaseSync(dir + "pilot.sqlite", { readOnly: true });
+      try {
+        if (local.prepare("SELECT name FROM sqlite_master WHERE name='factors'").get() &&
+            local.prepare("SELECT uid FROM factors LIMIT 1").get())
+          throw Error("Restore the existing MFA key before starting; authenticator records already exist");
+      } finally { local.close(); }
+    }
+    try { writeFileSync(mfaPath, randomBytes(32), { flag: "wx", mode: 0o600 }); }
+    catch (error) { if (error.code !== "EEXIST") throw error; }
+  }
   const optional = (file) =>
     file ? JSON.parse(readFileSync(file, "utf8")) : undefined;
   if (process.env.CRM_ORIGIN && (!postgresConfig || !existsSync(mfaPath)))
     throw Error("Hosted mode requires PostgreSQL and a separate MFA key");
-  const mail = optional(process.env.CRM_EMAIL_FILE);
+  const mailFile = platformEmailPath(dir, process.env.CRM_EMAIL_FILE);
+  const mail = mailFile ? readPlatformEmailFile(mailFile) : undefined;
   const signupDelivery = mail?.whatsapp
     ? platformDelivery(mail)
     : !mail &&
@@ -2443,7 +2658,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           : /^\d{1,3}$/.test(process.env.CRM_TRIAL_DAYS)
             ? Number(process.env.CRM_TRIAL_DAYS)
             : NaN,
-      google: optional(process.env.CRM_GOOGLE_FILE),
+      google: readGoogleSettings(process.env.CRM_GOOGLE_FILE),
       voice: optional(process.env.CRM_VOICE_FILE),
       growth: optional(process.env.CRM_GROWTH_FILE),
       vendors: optional(process.env.CRM_VENDORS_FILE),
@@ -2459,6 +2674,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       origin: process.env.CRM_ORIGIN,
       requireSignupVerification: true,
       signupDelivery,
+      platformSignupPath: dir + "platform-signup.json",
+      platformSignupConfig: mail,
+      workspaceEmailKey: process.argv[2] === "admin" ? undefined : loadWorkspaceEmailKey(dir, existsSync(mfaPath) ? readFileSync(mfaPath) : undefined),
       sendCode: mail ? emailSender(mail) : undefined,
       marketing: existsSync(dir + "channels.json")
         ? JSON.parse(readFileSync(dir + "channels.json", "utf8"))

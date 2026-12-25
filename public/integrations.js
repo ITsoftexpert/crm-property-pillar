@@ -274,6 +274,10 @@ const IntegrationDesk = (() => {
       btn("Refresh status", "nav", "Integrations", "ghost") +
       "</article>" +
       LeadSources.view(s.leadSources) +
+      WorkspaceEmail.view(s.workspaceEmail) +
+      BuyerPortalSMS.view(s.buyerSMS) +
+      WorkspaceWA.view(s.workspaceWA) +
+      LocalVoiceSetup.view(s.localVoice) +
       NativeVendors.view(s.vendor, x.invoices) +
       controls(s.desk, picker, list) +
       "<article><h3>Signed adapters</h3>" +
@@ -298,7 +302,9 @@ const IntegrationDesk = (() => {
       card(
         "Business tools",
         "<p>Books receives billing PDFs and payment records. The invoice email relay receives new billing documents and the owner email. Calendar receives visit times and IDs. Custom API receives lead status and visit events.</p>" +
-          list(["books", "billingmail", "calendar", "custom"]),
+          list(["books", "billingmail", "custom"]) +
+          WorkspaceCalendar.view(s.calendar) +
+          (s.calendar?.legacy ? list(["calendar"]) : ""),
       ) +
       card(
         "Messaging and partner access",

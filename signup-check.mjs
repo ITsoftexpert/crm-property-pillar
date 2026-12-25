@@ -61,8 +61,8 @@ try {
     await click("Skip");
     assert.match(readFileSync(file, "utf8"), /Welcome to/);
     await click("Security");
-    await p.getByText(/Simulated signup/).waitFor();
-    await p.getByText(/Welcome preview · accepted/).waitFor();
+    await p.getByText(/Account registered/).waitFor();
+    await p.getByText(/Welcome message · accepted/).waitFor();
     await p.close();
   }
   assert.deepEqual(errors, []);

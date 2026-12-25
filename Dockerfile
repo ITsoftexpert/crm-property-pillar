@@ -12,6 +12,16 @@ ARG WITH_KOKORO=0
 RUN if [ "$WITH_KOKORO" = 1 ]; then apt-get update && apt-get install -y --no-install-recommends curl && apt-get clean && mkdir /opt/pillar-speech && cp setup-kokoro.sh kokoro_worker.py /opt/pillar-speech/ && PYTHON=python3 sh /opt/pillar-speech/setup-kokoro.sh && chmod -R a+rX /opt/pillar-speech; fi
 ENV PILLAR_KOKORO_ROOT=/opt/pillar-speech
 COPY feeds40.mjs proof40.js analytics39.js privacy39.js vendor39.mjs retention39.mjs engine38.js operator38.mjs portal38.mjs desk37.js worker37.mjs media37.py model36.js media.py server.js estate.js sales.js insights.js workflows.js workforce.js channels.js whatsapp.js intelligence.js backup.js verification.js database.js pg-store.js pg-worker.js pg-backup.js migrate.js recovery31.sql schema20.sql operations.js upgrade20.js communication.js growth.js monetization.js agency.js fulfilment.js factory.js factory_media.py social.js social-providers.js performance.js ad-providers.js conversion.js revenue.js intake.js integrations.js preflight32.js vendor-check34.mjs vendor33.js narration.js publish_media.py providers.js identity.js billing.js ./
+COPY workspace-email.js ./
+COPY workspace-gmail.js ./
+COPY workspace-calendar.js ./
+COPY buyer-sms.js ./
+COPY workspace-whatsapp.js ./
+COPY local-voice.js ./
+COPY platform-signup.js ./
+COPY platform-passkeys.js gmail-signup.js ./
+COPY platform-email-file.js ./
+COPY google-signin.js ./
 COPY public/ ./public/
 COPY lead-integrations.js lead-adapters.js lead-integration-schema.js ./
 COPY test41.py ./

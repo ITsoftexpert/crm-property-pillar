@@ -10,6 +10,10 @@ export function whatsapp({
   receive,
   config,
   transport = fetch,
+  onStatus,
+  dispatchTemplates,
+  current = () => true,
+  canReply = () => true,
 }) {
   db.exec(
     "CREATE TABLE IF NOT EXISTS wa_contact(thread INTEGER PRIMARY KEY,phone TEXT,number TEXT)",
@@ -85,6 +89,7 @@ export function whatsapp({
         const v = change.value;
         if (v?.metadata?.phone_number_id !== number) continue;
         for (const s of v.statuses || []) {
+          onStatus?.(s);
           const states = ["Accepted", "Sent", "Delivered", "Read"];
           const next = {
             sent: "Sent",
@@ -167,6 +172,7 @@ export function whatsapp({
               voice: m.type === "audio",
               failed,
               text,
+              contextMessage: typeof m.context?.id === "string" && m.context.id.length <= 512 ? m.context.id : null,
             },
             m.id,
             number,
@@ -176,6 +182,9 @@ export function whatsapp({
     res.end("OK");
   }
   async function dispatch() {
+    if (!ready) return;
+    if (!current()) return;
+    await dispatchTemplates?.();
     if (
       !ready ||
       send !== true ||
@@ -193,6 +202,7 @@ export function whatsapp({
       if (!r) return;
       const eligible =
         allowed(firm) &&
+        canReply(r.phone) &&
         r.number === number &&
         r.phone === r.current &&
         !r.paused &&

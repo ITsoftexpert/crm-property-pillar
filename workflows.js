@@ -42,6 +42,7 @@ const stages = [
 ];
 const json = JSON.stringify;
 export function workflows({
+  workspaceEmail,
   quotePDF,
   canSell,
   pageToken,
@@ -311,7 +312,7 @@ export function workflows({
     };
     return withinTransaction ? process() : tx(process);
   }
-  const provider = channels({ pageToken, configs, transport, check, ingest });
+  const provider = channels({ workspaceEmail, pageToken, configs, transport, check, ingest });
   const contact = (id, l) =>
     one(
       `SELECT p.*,i.name,a.email,a.phone agreed,a.WhatsApp,a.EmailOK,a.SMS,
@@ -498,7 +499,7 @@ export function workflows({
         detail = reason ? "Skipped · " + reason : message;
         if (j) {
           const status = reason ? "Suppressed" : j.live ? "Pending" : "Preview";
-          run(
+          const queued = run(
             "INSERT OR IGNORE INTO deliveries(firm,journey,node,channel,text,status,at,target) VALUES(?,?,?,?,?,?,?,?)",
             j.firm,
             j.id,
@@ -509,6 +510,10 @@ export function workflows({
             now(),
             target(p, n) || "",
           );
+          if (queued.changes && n.type === "Email") {
+            const delivery = one("SELECT id FROM deliveries WHERE journey=? AND node=?", j.id, n.id);
+            workspaceEmail?.bindDelivery(j.firm, delivery.id);
+          }
         }
       }
       log.push({ step: n.id, type: n.type, detail, at: now() });
@@ -654,10 +659,10 @@ export function workflows({
     if (
       !run(
         "UPDATE deliveries SET status=? WHERE id=? AND status='Pending'",
-        ok ? "Sending" : "Suppressed",
+        ok && provider.allowed(d.firm, n, d) ? "Sending" : "Suppressed",
         d.id,
       ).changes ||
-      !ok
+      !ok || !provider.allowed(d.firm, n, d)
     )
       return;
     sending = true;
@@ -679,6 +684,7 @@ export function workflows({
             (company.expires && company.expires <= now()) ||
             !permits(company, "microsite_costsheet") ||
             !permits(company, "lead_aggregator") ||
+            !provider.allowed(d.firm, n, d) ||
             !one(
               "SELECT id FROM flows WHERE id=? AND firm=? AND rev=? AND live=1 AND status='Published'",
               d.flow,
@@ -904,7 +910,6 @@ export function workflows({
         if (live) {
           check(
             f.plan !== "Free" &&
-              provider.status(id).live &&
               nodes
                 .filter((n) => send.includes(n.type))
                 .every((n) => provider.allowed(id, n)),

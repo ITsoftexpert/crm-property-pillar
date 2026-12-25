@@ -115,7 +115,8 @@ function salesPage() {
     ],
     "Site visits": [
       "One-hour slots in your local time zone.",
-      openBtn("+ Schedule visit", "visit", "", ""),
+      openBtn("+ Schedule visit", "visit", "", "") +
+        (s.owner && s.calendar?.managed ? '<button type="button" class="ghost" data-calendar-action="state">Refresh Google sync</button>' : ""),
       ["Scheduled", "Completed", "Cancelled", "No-show"],
     ],
     Bookings: [
@@ -244,12 +245,12 @@ function results() {
                 l + " · " + pr,
                 stamp(t.at) + " · " + a + " " + (t.feedback || ""),
                 t.status,
-                t.status === "Scheduled"
+                (t.status === "Scheduled"
                   ? openBtn("Reschedule", "visit", t.id) +
                       openBtn("Outcome", "visitstatus", t.id) +
                       btn("Save calendar file", "calendarfile", t.id, "ghost") +
                       ERP.nav("Gate check-in", 2, t.id)
-                  : "",
+                  : "") + (s.owner ? WorkspaceCalendar.visit(t) : ""),
               )
             : "";
         })

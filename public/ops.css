@@ -203,6 +203,50 @@
 .projectPage [data-erp="login"] {
   grid-template-columns: 1fr;
 }
+.projectPage [data-portal-sms] [hidden]{display:none!important}
+.projectPage [data-portal-whatsapp][hidden]{display:none!important}
+.projectPage .callback-form .callback-whatsapp-consent{display:flex;align-items:start;gap:8px;line-height:1.6}
+.projectPage .callback-whatsapp-consent input{width:auto;margin-top:4px;flex-shrink:0}
+.projectPage [data-erp="login"] .portal-error{color:#9a3815;font-size:14px}
+.projectPage [data-erp="login"] .portal-error:empty{display:none}
+.projectPage [data-erp="login"] small{font-size:13px;letter-spacing:normal;color:#536d7d;line-height:1.6}
+.projectPage [data-erp="login"] [aria-invalid="true"]{border-color:#9a3815}
+.projectPage [data-erp="login"] input:focus-visible,.projectPage [data-erp="login"] button:focus-visible{outline:3px solid #106d60;outline-offset:3px}
+.projectPage [data-erp="login"] button:disabled{opacity:.6;cursor:default}
+.projectPage .callback-form {
+  grid-template-columns: 1fr;
+}
+.projectPage .callback-form small {
+  color: #536d7d;
+  line-height: 1.5;
+  letter-spacing: normal;
+}
+.projectPage .callback-error {
+  color: #9a3815;
+  font-size: 14px;
+}
+.projectPage .callback-error:empty {
+  display: none;
+}
+.projectPage .callback-form [aria-invalid="true"] {
+  border-color: #9a3815;
+}
+.projectPage .callback-form input:focus-visible,
+.projectPage .callback-form button:focus-visible {
+  outline: 3px solid #106d60;
+  outline-offset: 3px;
+}
+.projectPage .callback-form button:disabled {
+  opacity: .65;
+  cursor: wait;
+}
+.projectPage .callback-privacy {
+  font-size: 13px;
+}
+.projectPage .callback-success {
+  color: #146859;
+  font-weight: 600;
+}
 .projectPage output {
   font-weight: 600;
   color: #146859;
