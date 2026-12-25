@@ -4,6 +4,8 @@ This is one integrated source tree. Install it once. Numbered files inside it ar
 
 ## Start and upgrade
 
+For Meta Lead Ads, Google Ads lead forms and Google Sheets, follow [Phase 2 lead intake](PHASE2-LEAD-INTAKE.md). Set `CRM_INTEGRATION_KEY_FILE` to a separate private 32-byte key. Existing PostgreSQL deployments must stop the CRM and run `npm run upgrade20` before using these connections; SQLite adds the four integration tables on startup.
+
 - Develop in one checkout. Keep the packaged source snapshot unchanged so you can verify it later. Use Node 24.13 or later and run `npm ci --ignore-scripts` from the source directory.
 - For a new local instance run `npm start`. Default loopback is http://127.0.0.1:57120. Use another PORT when the existing pilot is running. A fresh directory has separate data. Do not transfer .private, keys, database dumps or credentials with a handover.
 - For an existing installation, preserve the database and private volume. Make a verified encrypted backup. Replace application code and restart the backend and workers together. Reload browser tabs. New client assets require the matching features response.

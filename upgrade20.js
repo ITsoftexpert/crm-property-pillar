@@ -2,6 +2,7 @@ import pg from "pg";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { pgSettings } from "./database.js";
+import { leadIntegrationPostgresDDL } from "./lead-integration-schema.js";
 export async function upgrade20(cfg) {
   const schema = cfg.schema || "pillar";
   if (!/^[a-z][a-z0-9_]{0,55}$/.test(schema)) throw Error("Check schema");
@@ -40,6 +41,7 @@ export async function upgrade20(cfg) {
     await db.query(
       "CREATE TABLE IF NOT EXISTS voice_preferences(uid BIGINT PRIMARY KEY REFERENCES users,preferences TEXT NOT NULL);",
     );
+    await db.query(leadIntegrationPostgresDDL);
     await db.query("SELECT id FROM op_records LIMIT 1");
     await db.query("COMMIT");
     console.log("Phase 20 schema verified");

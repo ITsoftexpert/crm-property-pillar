@@ -168,7 +168,7 @@ export function estate({
           "SELECT id,name FROM items WHERE firm=? AND kind='projects' ORDER BY id DESC",
         ),
         leads: q(
-          "SELECT p.*,i.name,i.created FROM prospects p JOIN items i ON i.id=p.id AND i.firm=p.firm WHERE p.firm=? AND (? OR p.agent=?) ORDER BY p.id DESC",
+          "SELECT p.*,i.name,i.created,(SELECT project FROM op_records WHERE firm=p.firm AND lead=p.id AND kind='leadEnquiry' ORDER BY at DESC,id DESC LIMIT 1) intake_project,(SELECT count(*) FROM op_records WHERE firm=p.firm AND lead=p.id AND kind='leadEnquiry') enquiry_count FROM prospects p JOIN items i ON i.id=p.id AND i.firm=p.firm WHERE p.firm=? AND (? OR p.agent=?) ORDER BY p.id DESC",
           Number(owner),
           u.id,
         ),

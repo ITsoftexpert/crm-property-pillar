@@ -1,0 +1,9 @@
+services:
+  crm:
+    environment:
+      CRM_INTEGRATION_KEY_FILE: /run/secrets/lead_integration_key
+    secrets:
+      - lead_integration_key
+secrets:
+  lead_integration_key:
+    file: ${INTEGRATION_KEY_PATH:?set private 32-byte lead integration key path}

@@ -24,6 +24,11 @@ export function preflight(env = process.env, dir = ".private/") {
     mfa.length === 32 && backup.length === 32 && !mfa.equals(backup),
     "separate MFA and backup keys",
   );
+  if (env.CRM_INTEGRATION_KEY_FILE) {
+    const integration = readFileSync(env.CRM_INTEGRATION_KEY_FILE);
+    requireSetting(integration.length === 32 && !integration.equals(mfa) && !integration.equals(backup),
+      "separate integration encryption key");
+  }
   const json = (file) => {
     try {
       return JSON.parse(readFileSync(file, "utf8"));

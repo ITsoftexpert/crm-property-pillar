@@ -1,5 +1,6 @@
 import { permits } from "./monetization.js";
 import { channels } from "./channels.js";
+import { blocked39 } from "./privacy39.js";
 const send = ["WhatsApp", "Email", "SMS"];
 const serviceEvents = [
   "BookingConfirmed",
@@ -222,9 +223,9 @@ export function workflows({
     return nodes.find((n) => n.id === 1).event;
   }
   const adAllowed = (plan, network) =>
-    network === "Meta" ? plan !== "Free" : ["Growth", "Pro"].includes(plan);
-  function ingest(id, network, b, pilot = false) {
-    return tx(() => {
+    ["Meta", "Sheets"].includes(network) ? plan !== "Free" : ["Growth", "Pro"].includes(plan);
+  function ingest(id, network, b, pilot = false, withinTransaction = false) {
+    const process = () => {
       const f = firm(id);
       check(f && !f.paused && permits(f, "lead_aggregator", "service_ads"));
       check(
@@ -232,26 +233,28 @@ export function workflows({
           (adAllowed(f.plan, network) && (!f.expires || f.expires > now())),
       );
       const ext = field(b.external, 180);
-      if (
-        one(
-          "SELECT id FROM ad_events WHERE firm=? AND network=? AND external=?",
+      const previous = one(
+          "SELECT id,lead FROM ad_events WHERE firm=? AND network=? AND external=?",
           id,
           network,
           ext,
-        )
-      )
-        return { duplicate: true };
+        );
+      if (previous) return { duplicate: true, lead: previous.lead };
       const digits = field(b.phone).replace(/[\s()+-]/g, "");
       valid(/^\d{7,15}$/.test(digits), "A phone number is required.");
       const phone = digits.length === 10 ? "91" + digits : digits;
+      check(!blocked39((sql, ...args) => one(sql, id, ...args), phone), "Contact restricted.", 409);
+      if (b.projectId != null)
+        valid(one("SELECT id FROM items WHERE firm=? AND id=? AND kind='projects'", id, b.projectId), "Project unavailable.");
       const team = all(
         "SELECT user FROM members WHERE firm=? ORDER BY role DESC,user LIMIT ?",
         id,
         f.seats,
       );
-      const lead =
-        one("SELECT id FROM prospects WHERE firm=? AND phone=?", id, phone)
-          ?.id ||
+      const existing = one("SELECT id,source FROM prospects WHERE firm=? AND phone=?", id, phone);
+      check(!existing || !one("SELECT id FROM op_records WHERE firm=? AND kind='case39' AND ref=?", id, String(existing.id)),
+        "Contact under deletion review.", 409);
+      const lead = existing?.id ||
         erp
           .workspace(id, { id: null }, false, team, f)
           .act({ op: "lead", name: field(b.name), phone, source: network }).id;
@@ -273,6 +276,22 @@ export function workflows({
         String(b.campaign || "").slice(0, 120),
         now(),
       );
+      // One enquiry per genuine external event, on the existing CRM lead.
+      // A repeat never edits source, stage, agent or first-contact deadlines.
+      run("INSERT INTO op_records(firm,kind,ref,lead,project,body,at) VALUES(?,?,?,?,?,?,?)",
+        id, "leadEnquiry", network + ":" + ext, lead, b.projectId ?? null,
+        JSON.stringify({ source: network, externalLeadId: b.externalLeadId || ext,
+          campaignId: b.campaign || "", formId: b.formId || "", receivedAt: b.receivedAt || now(),
+          repeat: !!existing }), now());
+      if (!existing)
+        run("INSERT INTO op_records(firm,kind,ref,lead,project,body,at) VALUES(?,?,?,?,?,?,?)",
+          id, "leadFirstTouch", String(lead), lead, b.projectId ?? null,
+          JSON.stringify({ source: network, externalLeadId: b.externalLeadId || ext,
+            campaignId: b.campaign || "", formId: b.formId || "", receivedAt: b.receivedAt || now() }), now());
+      if (existing)
+        run("INSERT INTO history(firm,lead,actor,at,detail) VALUES(?,?,NULL,?,?)", id, lead, now(),
+          "Repeat enquiry via " + network + (b.projectId ? " · project #" + b.projectId : "") +
+          (b.campaign ? " · campaign " + String(b.campaign).slice(0, 120) : ""));
       if (
         network === "Google" &&
         typeof b.clickId === "string" &&
@@ -289,7 +308,8 @@ export function workflows({
         );
       audit(id, null, network + " lead #" + lead);
       return { lead };
-    });
+    };
+    return withinTransaction ? process() : tx(process);
   }
   const provider = channels({ pageToken, configs, transport, check, ingest });
   const contact = (id, l) =>
@@ -978,5 +998,5 @@ export function workflows({
     }
     return { state, act };
   }
-  return { tick, workspace, dispatch, hook: provider.hook };
+  return { tick, workspace, dispatch, hook: provider.hook, ingest };
 }

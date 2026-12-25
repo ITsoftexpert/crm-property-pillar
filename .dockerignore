@@ -58,6 +58,9 @@
 !revenue.js
 !intake.js
 !integrations.js
+!lead-integrations.js
+!lead-adapters.js
+!lead-integration-schema.js
 !preflight32.js
 !vendor33.js
 !media.py

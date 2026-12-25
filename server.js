@@ -7,6 +7,7 @@ import { preflight } from "./preflight32.js";
 import { cut38, joined } from "./engine38.js";
 import { desk, tree, analytic } from "./desk37.js";
 import { integrationHub } from "./integrations.js";
+import { leadIntegrations } from "./lead-integrations.js";
 import { intake } from "./intake.js";
 import { revenueEngine, localCoach } from "./revenue.js";
 import { conversionEngine } from "./conversion.js";
@@ -565,6 +566,7 @@ export function app(path, now = Date.now, options = {}) {
     configs: options.marketing || {},
     transport: options.transport,
   });
+  const leadSources = leadIntegrations({ db, one, all, run, tx, now, firm, check, flow, options, audit });
   const crew = workforce({
     db,
     all,
@@ -1405,6 +1407,12 @@ export function app(path, now = Date.now, options = {}) {
         );
         return bridge.act(f, u, b);
       }
+      if (action === "leadsources") {
+        check(owner && b.workspace === id);
+        check(!options.requireAdminMFA || u.security.mfa || b.op === "state",
+          "Enable the authenticator in Security first.", 403);
+        return leadSources.act(f, u, b);
+      }
       if (action === "intake") {
         check(
           owner &&
@@ -1738,6 +1746,7 @@ export function app(path, now = Date.now, options = {}) {
     "/embedded.js": ["embedded.js", "text/javascript"],
     "/vendor33.js": ["vendor33.js", "text/javascript"],
     "/integrations.js": ["integrations.js", "text/javascript"],
+    "/lead-integrations.js": ["lead-integrations.js", "text/javascript"],
     "/integrations": ["index.html", "text/html"],
     "/help.js": ["help.js", "text/javascript"],
     "/help-content.js": ["help-content.js", "text/javascript"],
@@ -1842,6 +1851,11 @@ export function app(path, now = Date.now, options = {}) {
       if (path.startsWith("/voice/")) return await comm.hook(req, res);
       if (path === "/billing/stripe" || path === "/billing/razorpay")
         return await pay.hook(path.split("/")[2], req, res);
+      if (path.startsWith("/lead-hooks/")) {
+        const match = path.match(/^\/lead-hooks\/(meta|google)(?:\/([a-f0-9-]{36}))?$/);
+        check(match && (match[1] === "meta" || match[2]), "Webhook unavailable.", 404);
+        return await leadSources.hook(req, res, match[1], match[2]);
+      }
       if (path === "/ads/google" || path === "/ads/meta")
         return await flow.hook(req, res, path);
       if (/^\/whatsapp\/[1-9]\d*$/.test(path)) {
@@ -1987,7 +2001,7 @@ export function app(path, now = Date.now, options = {}) {
               ? 11200000
               : req.url === "/api/helpvoice"
                 ? 2800000
-                : ["/api/flow", "/api/intake"].includes(req.url)
+                : ["/api/flow", "/api/intake", "/api/leadsources"].includes(req.url)
                   ? 120000
                   : req.url === "/api/ai"
                     ? 400000
@@ -2303,6 +2317,8 @@ export function app(path, now = Date.now, options = {}) {
     }
   }
   const jobs = setInterval(() => {
+    if (!options.manualLeadSources)
+      leadSources.tick().catch(() => console.error("Lead integration worker failed"));
     scheduled(() => tx(() => flow.tick()));
     if (!options.manualFactory)
       studio.tick().catch(() => console.error("Factory worker error"));
@@ -2337,6 +2353,7 @@ export function app(path, now = Date.now, options = {}) {
   }, 3000);
   pump.unref();
   server.on("close", () => {
+    leadSources.close();
     clearInterval(production);
     studio.close();
     manager.close();
@@ -2358,6 +2375,7 @@ export function app(path, now = Date.now, options = {}) {
     performanceTick: performanceAds.tick,
     conversionTick: conversion.tick,
     bridgeTick: bridge.tick,
+    leadSourcesTick: leadSources.tick,
     waTick: () =>
       Promise.all([...tenants.values()].map((x) => x.client.dispatch())),
     revenueTick: revenue.tick,
@@ -2430,6 +2448,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       growth: optional(process.env.CRM_GROWTH_FILE),
       vendors: optional(process.env.CRM_VENDORS_FILE),
       integrations: optional(process.env.CRM_INTEGRATIONS_FILE),
+      integrationKey: process.env.CRM_INTEGRATION_KEY_FILE
+        ? readFileSync(process.env.CRM_INTEGRATION_KEY_FILE) : undefined,
       social: optional(process.env.CRM_SOCIAL_FILE),
       packageOnly:
         process.env.CRM_PACKAGE_ONLY === "yes" || !!process.env.CRM_ORIGIN,

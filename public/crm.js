@@ -61,6 +61,10 @@ const openBtn = (label, op, id = "", style = "ghost") =>
 const sum = (list, key) => list.reduce((n, x) => n + x[key], 0);
 const active = () => s.crm.deals.filter((d) => !d.closed);
 const outstanding = (d) => d.price - d.collected;
+function leadIntakeInfo(lead) {
+  return (lead.intake_project ? "<p>Project: " + esc(titleOf("projects", lead.intake_project)) + "</p>" : "") +
+    (lead.enquiry_count ? "<small>" + lead.enquiry_count + " recorded enquiries</small>" : "");
+}
 function summaryBar() {
   const deals = active(),
     c = s.crm;
@@ -433,6 +437,7 @@ function openForm(v) {
     html =
       hidden("lead", id) +
       box("Add note", "note") +
+      leadIntakeInfo(x) +
       '<div class="history">' +
       c.history
         .filter((h) => h.lead === id)

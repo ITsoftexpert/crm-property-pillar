@@ -6,7 +6,7 @@
         max_size 32MB
     }
     @tester remote_ip {$STAGE_CLIENT}
-    @hooks path /billing/stripe /billing/razorpay /whatsapp/* /readyz
+    @hooks path /billing/stripe /billing/razorpay /whatsapp/* /lead-hooks/* /readyz
     handle @tester {
         reverse_proxy crm:57120
     }

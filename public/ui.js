@@ -492,6 +492,7 @@ async function refresh() {
   s = await api("state");
   if (!featureTab(page)) page = "Overview";
   if (page === "Integrations" && s.owner && !s.locked) {
+    s.leadSources = await api("leadsources", { op: "state" });
     s.desk = await api("opsdesk", { op: "state" });
     s.bridge = await api("bridge", { op: "state" });
     s.vendor = await api("vendor", { op: "state" });
@@ -805,6 +806,7 @@ root.onclick = (e) => {
 };
 root.onsubmit = (e) => {
   e.preventDefault();
+  if (e.target.dataset.a === "leadsources") return LeadSources.submit(e.target);
   if (e.target.id === "import31")
     return act("intake", null, {
       file: e.target.querySelector("input").files[0],

@@ -202,7 +202,9 @@ const IntegrationDesk = (() => {
     );
   }
   function view(x) {
-    const linked = x.connectors.filter((c) => c.active).length;
+    const leadSources = s.leadSources;
+    const linked = x.connectors.filter((c) => c.active).length +
+      (leadSources?.connections.filter(c => c.status === "Connected").length || 0);
     const list = (keys) =>
       keys
         .map((key) => {
@@ -253,8 +255,10 @@ const IntegrationDesk = (() => {
       '</small><h2>Integration center</h2><div class="stats30">' +
       [
         ["Enabled routes", linked],
-        ["Recent inbound events", x.events.length],
-        ["Needs review", x.jobs.filter((j) => j.status === "Review").length],
+        ["Recent inbound events", x.events.length + (leadSources?.events.length || 0)],
+        ["Needs review", x.jobs.filter((j) => j.status === "Review").length +
+          (leadSources?.events.filter(e => ["Failed", "Pending mapping"].includes(e.status)).length || 0) +
+          (leadSources?.jobs.filter(j => j.status === "Failed").length || 0)],
         ["Invoices and credits", x.invoices.length],
       ]
         .map(
@@ -266,9 +270,10 @@ const IntegrationDesk = (() => {
             "</strong></div>",
         )
         .join("") +
-      "</div></article><article><h3>Connection controls</h3><p>Keep secrets in the server configuration. Enabled means permission to process data. Check receipts separately. Portal and CRM routes need a signed adapter. Enabling outbound sync includes existing records.</p>" +
+      "</div></article><article><h3>Connection controls</h3><p>Connect native lead sources below and configure their project mappings. Credentials are stored securely. Relay connections use private server configuration. Refresh status after queued work. Enabling an existing outbound relay can include historical records.</p>" +
       btn("Refresh status", "nav", "Integrations", "ghost") +
       "</article>" +
+      LeadSources.view(s.leadSources) +
       NativeVendors.view(s.vendor, x.invoices) +
       controls(s.desk, picker, list) +
       "<article><h3>Signed adapters</h3>" +
