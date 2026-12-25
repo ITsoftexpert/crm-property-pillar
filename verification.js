@@ -1,4 +1,5 @@
 import { writeFileSync } from "node:fs";
+import { gmailSignup } from "./gmail-signup.js";
 import {
   randomInt,
   randomBytes,
@@ -58,7 +59,9 @@ export function verification(send, now, check) {
     return { challenge: id };
   };
 }
-export function emailSender({ key, from }, transport = fetch) {
+export function emailSender(config, transport = fetch) {
+  if (config?.provider === "gmail") return gmailSignup(config.gmail).email;
+  const { key, from } = config;
   if (!key || !from) throw Error("Missing platform email settings");
   return async (email, code) => {
     const result = await transport("https://api.resend.com/emails", {
@@ -85,11 +88,11 @@ export function emailSender({ key, from }, transport = fetch) {
 }
 
 // Platform credentials are independent of any workspace marketing sender.
-export function platformDelivery(config, transport = fetch) {
+export function platformDelivery(config, transport = fetch, emailAdapter = null) {
+  emailAdapter ||= config.provider === "gmail" ? gmailSignup(config.gmail) : null;
   const { key, from, whatsapp: w } = config;
   if (
-    !key ||
-    !from ||
+    (!emailAdapter && (!key || !from)) ||
     !w?.token ||
     !/^\d+$/.test(w.numberId) ||
     !/^v\d+\.\d+$/.test(w.version) ||
@@ -103,7 +106,7 @@ export function platformDelivery(config, transport = fetch) {
   )
     throw Error("Test recipient allowlist required");
   return {
-    email: emailSender(config, transport),
+    email: emailAdapter ? emailAdapter.email : emailSender(config, transport),
     async whatsapp(phone, code) {
       if (w.testOnly && !w.allowedPhones?.includes(phone))
         throw Error("Test destination not allowed");
@@ -144,7 +147,7 @@ export function platformDelivery(config, transport = fetch) {
       )
         throw Error("WhatsApp not accepted");
     },
-    async welcome(email, subject, text, ref) {
+    welcome: emailAdapter ? emailAdapter.welcome : async function(email, subject, text, ref) {
       const r = await transport("https://api.resend.com/emails", {
         method: "POST",
         redirect: "error",
@@ -328,8 +331,8 @@ export function registration({ send, now, check, run, one, product, origin }) {
               "\n\nNever share a verification code. If you did not sign up, contact your platform administrator.",
             row.ref,
           );
-        } catch {
-          status =
+        } catch (error) {
+          status = error?.deliveryUncertain ? "uncertain" :
             attempt >= 6 || now() - row.verified >= 23 * 3600000
               ? "failed"
               : "pending";

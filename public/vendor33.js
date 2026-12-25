@@ -81,7 +81,9 @@ const NativeVendors = (() => {
       '<div class="cards30">' +
       card(
         "WhatsApp Embedded Signup",
-        v.linked
+        v.workspaceManaged
+          ? '<p>This sender is managed in the Workspace WhatsApp card. Use its per-flow controls; platform signup delivery remains separate.</p><a href="#workspace-whatsapp">Open Workspace WhatsApp</a>'
+          : v.linked
           ? "<p>Inbox linked · replies " +
               (v.send ? "enabled" : "paused") +
               "</p>" +

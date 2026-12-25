@@ -479,6 +479,7 @@ export function vendor33({
         : [];
       return {
         sandbox: options.billing?.mode !== "live",
+        workspaceManaged: options.workspaceWA?.managed(id) === true,
         gateways: ["stripe", "razorpay"].filter((k) => options.billing?.[k]),
         embedded:
           metaReady &&

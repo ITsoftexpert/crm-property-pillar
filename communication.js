@@ -11,6 +11,7 @@ import { permits } from "./monetization.js";
 import twilio from "twilio";
 import { randomUUID } from "node:crypto";
 import { classify, extract } from "./intelligence.js";
+import { localVoiceTest } from "./local-voice.js";
 const minutes = 60000;
 const voices = {
   "en-IN": "Google.en-IN-Standard-A",
@@ -92,8 +93,8 @@ export function classifyFile(text) {
     if (re.test(text)) return name;
   return "Manual review";
 }
-const liveStates = ["Dialing", "Ringing", "Connected"];
-export function communication({
+const liveStates = ["Dialing", "Accepted", "Ringing", "Connected"];
+function communicationCore({
   one,
   all,
   run,
@@ -108,7 +109,7 @@ export function communication({
   ops,
 }) {
   const cfg = options.voice || {},
-    origin = options.origin;
+    origin = options.localVoiceCallbackOrigin || options.origin;
   const provider = cfg.provider ?? "twilio",
     exotel = provider === "exotel";
   const ready =
@@ -169,6 +170,7 @@ export function communication({
         (!r.live ||
           (live &&
             cfg.allow.includes("+" + p.phone) &&
+            (!options.localVoiceTest || (!r.record && !r.speaker && r.localVoiceRevision === cfg.localVoiceRevision && options.localVoiceTest.current(r.phone))) &&
             one(
               "SELECT role FROM members WHERE firm=? AND user=? AND role='Owner'",
               id,
@@ -477,6 +479,7 @@ export function communication({
           provider,
           evenings: many("directorDigest").slice(-7).reverse(),
           live,
+          localTest: !!options.localVoiceTest,
           calls: many("voice").reverse().slice(0, 80),
           docs: many("inboxDoc").reverse().slice(0, 80),
           reviews: many("analysis")
@@ -526,7 +529,12 @@ export function communication({
           due,
           actor: u.id,
           record: real && b.record === true,
+          ...(real && options.localVoiceTest ? { localVoiceRevision: cfg.localVoiceRevision, callbackOrigin: origin } : {}),
         };
+        if (real && options.localVoiceTest) check(!data.speaker && !data.record,
+          "The local Twilio test requires Provider default voice and recording off.", 409);
+        if (real && options.localVoiceTest) check(cfg.allow.includes("+" + p.phone),
+          "This local test can call only the saved verified +91 recipient. Select or create the buyer with that exact phone.", 409);
         check(
           data.speaker === "" ||
             (!(real && exotel) &&
@@ -677,11 +685,12 @@ export function communication({
   function greeting(r) {
     if (r.lang === "en-IN")
       return (
-        "Hello, this is the AI property assistant. " +
+        (options.localVoiceTest ? "Hello, this is the Pillar property assistant. " : "Hello, this is the AI property assistant. ") +
         (r.record ? "This call is recorded. " : "") +
         "What budget or project do you have in mind? Press zero for an advisor, or nine to stop calls."
       );
     return (
+      (options.localVoiceTest ? "Hello, this is Pillar. " : "") +
       "नमस्ते। मैं ए आई प्रॉपर्टी सहायक हूँ। " +
       (r.record ? "यह कॉल रिकॉर्ड हो रही है। " : "") +
       (r.speechMode === "hi"
@@ -718,6 +727,7 @@ export function communication({
         )
           continue;
         const r = s.rec("voice", row.ref);
+        if ((r.localVoiceRevision || null) !== (cfg.localVoiceRevision || null)) continue;
         if (r.review === "Pending" && !firm(cfg.firm).paused) {
           try {
             await audio(s, r);
@@ -729,7 +739,7 @@ export function communication({
           break;
         }
         if (liveStates.includes(r.status) && now() - r.due > 15 * minutes) {
-          tx(() => s.finish(r, "Review"));
+          tx(() => s.finish(options.localVoiceTest ? { ...r, dialError: r.dialError || "No final signed status callback received. Check Twilio Calls Log, the HTTPS proxy and /voice/{call-reference}/status. No automatic redial." } : r, "Review"));
           continue;
         }
         if (r.status !== "Scheduled" || r.due > now()) continue;
@@ -741,7 +751,7 @@ export function communication({
           tx(() => s.finish(r, "Suppressed"));
           continue;
         }
-        s.update("voice", r, { status: "Dialing" });
+        s.update("voice", r, { status: "Dialing", ...(options.localVoiceTest ? { providerAttempted: true, dialStarted: now() } : {}) });
         try {
           if (exotel) {
             const host =
@@ -799,6 +809,11 @@ export function communication({
             }
             saveAudio(greetings, r.ref, intro, 90000);
           }
+          const latest = s.rec("voice", r.ref);
+          if (options.localVoiceTest && (latest.status !== "Dialing" || !s.permitted(latest))) {
+            if (latest.status === "Dialing") tx(() => s.finish(latest, "Suppressed"));
+            break;
+          }
           const call = await client.calls.create({
             to: "+" + r.phone,
             from: cfg.from,
@@ -807,8 +822,9 @@ export function communication({
             timeout: 25,
             timeLimit: 300,
             statusCallback: route(r, "status"),
-            statusCallbackEvent: ["completed"],
+            statusCallbackEvent: options.localVoiceTest ? ["initiated", "ringing", "answered", "completed"] : ["completed"],
             statusCallbackMethod: "POST",
+            ...(options.localVoiceTest ? { record: false } : {}),
             ...(r.record
               ? {
                   record: true,
@@ -817,13 +833,14 @@ export function communication({
                 }
               : {}),
           });
+          if (options.localVoiceTest) check(/^CA[0-9a-f]{32}$/i.test(call.sid), "Twilio call acceptance was not confirmed.", 502);
           const current = s.rec("voice", r.ref);
           if (current.status === "Dialing")
-            s.update("voice", current, { sid: call.sid, status: "Ringing" });
+            s.update("voice", current, { sid: call.sid, status: options.localVoiceTest ? "Accepted" : "Ringing", ...(options.localVoiceTest ? { providerStatus: call.status || "queued", providerAcceptedAt: now() } : {}) });
         } catch {
           const current = s.rec("voice", r.ref);
           if (current.status === "Dialing")
-            tx(() => s.finish(current, "Review"));
+            tx(() => s.finish(options.localVoiceTest ? { ...current, dialError: "Twilio did not confirm acceptance. No automatic redial. Check Twilio Calls Log and the Voice callback routes." } : current, "Review"));
         }
         break;
       }
@@ -833,7 +850,7 @@ export function communication({
   }
   async function hook(req, res) {
     // Per-turn bearer URL. No lead data, transcript or stable asset path.
-    const key = req.url.match(/^\/voice\/clip\/([a-f0-9-]{36})\.wav$/)?.[1];
+    const key = req.url.split("?")[0].match(/^\/voice\/clip\/([a-f0-9-]{36})\.wav$/)?.[1];
     if (key) {
       const item = clips.get(key);
       check(
@@ -882,7 +899,7 @@ export function communication({
       });
       return res.end(req.method === "HEAD" ? undefined : item.bytes);
     }
-    const match = req.url.match(
+    const match = req.url.split("?")[0].match(
       /^\/voice\/([a-f0-9-]{36})\/(answer|status|recording|\d{1,2})$/,
     );
     check(
@@ -938,8 +955,12 @@ export function communication({
           now() - r.due < 86400000,
       );
       if (!r.sid) {
-        check(r.status === "Dialing" && p.To === "+" + r.phone);
+        check((r.status === "Dialing" || (options.localVoiceTest && r.status === "Review" && r.providerAttempted)) && p.To === "+" + r.phone);
         r = s.update("voice", r, { sid: p.CallSid });
+      }
+      if (options.localVoiceTest) {
+        check(r.localVoiceRevision === cfg.localVoiceRevision && p.To === "+" + r.phone && p.From === cfg.from, "Voice callback account, recipient or caller mismatch.", 403);
+        if (r.status === "Review" && r.providerAttempted && action !== "status" && s.permitted(r)) r = s.update("voice", r, { status: "Dialing" });
       }
       if (action === "recording") {
         check(
@@ -956,9 +977,17 @@ export function communication({
       }
       if (action === "status") {
         if (r.final) return "";
+        if (options.localVoiceTest && ["queued", "initiated", "ringing", "in-progress"].includes(p.CallStatus)) {
+          const state = { queued: "Accepted", initiated: "Accepted", ringing: "Ringing", "in-progress": "Connected" }[p.CallStatus];
+          const rank = ["Dialing", "Accepted", "Ringing", "Connected"];
+          s.update("voice", r, { providerStatus: p.CallStatus, lastStatusAt: now(),
+            ...(rank.includes(r.status) && rank.indexOf(state) > rank.indexOf(r.status) ? { status: state } : {}) });
+          return "";
+        }
+        if (options.localVoiceTest) check(["busy", "no-answer", "completed", "failed", "canceled"].includes(p.CallStatus), "Unknown Twilio terminal status.", 400);
         const seconds = Number(p.CallDuration || 0);
         check(Number.isSafeInteger(seconds) && seconds >= 0 && seconds <= 3600);
-        if (liveStates.includes(r.status))
+        if (liveStates.includes(r.status) || (options.localVoiceTest && r.status === "Review" && r.providerAttempted))
           r = s.finish(
             r,
             ["busy", "no-answer"].includes(p.CallStatus)
@@ -972,6 +1001,7 @@ export function communication({
           final: true,
           seconds,
           providerStatus: p.CallStatus,
+          ...(options.localVoiceTest ? { lastStatusAt: now() } : {}),
         });
         return "";
       }
@@ -990,7 +1020,7 @@ export function communication({
           xml.hangup();
           return xml.toString();
         }
-        r = s.update("voice", r, { status: "Connected" });
+        r = s.update("voice", r, { status: "Connected", ...(options.localVoiceTest ? { answerAt: now() } : {}) });
       } else {
         const i = +action;
         check(i <= r.lines.length);
@@ -1023,7 +1053,8 @@ export function communication({
           })
         : xml;
       if (r.speaker) return { xml, target, r, message };
-      target.say({ language: r.lang, voice: voices[r.lang] }, message);
+      if (options.localVoiceTest) target.say(message); // Twilio account's Provider default TTS.
+      else target.say({ language: r.lang, voice: voices[r.lang] }, message);
       xml.hangup();
       return xml.toString();
     });
@@ -1124,4 +1155,51 @@ export function communication({
     }
   }
   return { scope, hook, tick, revoke };
+}
+
+// Keep the hosted adapter unchanged. Local tests use immutable connection
+// versions so callback validation cannot switch tokens/origins during a call.
+export function communication(args) {
+  const legacy = communicationCore(args), local = localVoiceTest(args), cores = new Map();
+  function core(config) {
+    const key = config.firm + "/" + config.localVoiceRevision;
+    if (!cores.has(key)) cores.set(key, communicationCore({ ...args, options: {
+      ...args.options, voice: config, localVoiceCallbackOrigin: config.callbackOrigin,
+      localVoiceTest: { current: phone => local.current(config.firm, config.localVoiceRevision, phone) },
+    } }));
+    return cores.get(key);
+  }
+  function scope(f, u, team, crm) {
+    const config = local.config(f.id), selected = config ? core(config) : legacy;
+    const scope = selected.scope(f, u, team, crm);
+    if (!local.runtime) return scope;
+    return { ...scope, act(b, ...rest) {
+      if (b.op === "start" && b.live === true) args.check(local.state(f.id).available,
+        local.state(f.id).reason || "Local Twilio test setup is required.", 409);
+      const result = scope.act(b, ...rest);
+      if (b.op === "state") {
+        const setup = local.state(f.id);
+        return { ...result, live: result.live && setup.available, callSetup: setup };
+      }
+      return result;
+    } };
+  }
+  async function tick() {
+    await legacy.tick();
+    for (const config of local.active()) await core(config).tick();
+  }
+  async function hook(req, res, localGateway = false) {
+    const ref = /^\/voice\/([a-f0-9-]{36})\//.exec(req.url.split("?")[0])?.[1];
+    const row = ref && args.one("SELECT firm,body FROM op_records WHERE kind='voice' AND ref=?", ref);
+    const record = row && JSON.parse(row.body);
+    if (record?.localVoiceRevision) {
+      args.check(local.runtime && localGateway, "Local test callbacks require the Voice-only listener.", 403);
+      const config = local.version(row.firm, record.localVoiceRevision);
+      args.check(config && config.callbackOrigin === record.callbackOrigin, "Local Voice callback setup unavailable.", 404);
+      return core(config).hook(req, res);
+    }
+    return legacy.hook(req, res);
+  }
+  return { scope, hook, tick, revoke: legacy.revoke, localVoiceAct: local.act,
+    localVoiceRuntime: local.runtime, voiceGateway: local.gateway };
 }

@@ -81,3 +81,14 @@
 !indic_mlx.py
 !call-prompts/
 !call-prompts/*.wav
+!workspace-email.js
+!platform-signup.js
+!platform-passkeys.js
+!gmail-signup.js
+!platform-email-file.js
+!workspace-gmail.js
+!workspace-calendar.js
+!buyer-sms.js
+!workspace-whatsapp.js
+!local-voice.js
+!google-signin.js

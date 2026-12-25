@@ -1,6 +1,8 @@
 import { modelChat } from "./model36.js";
 import { bookingPortal } from "./conversion.js";
 import { permits } from "./monetization.js";
+import { blocked39 } from "./privacy39.js";
+import { buyerPortalSMS } from "./buyer-sms.js";
 import {
   randomBytes,
   randomInt,
@@ -141,6 +143,7 @@ export function operations({
     check,
     transport: options.transport,
   });
+  const buyerSMS = buyerPortalSMS({ options, context, firm, one, normalize: cleanPhone, audit, tx });
   const safeURL = (v) => {
     if (!v) return "";
     const x = field(v, 500);
@@ -1244,6 +1247,8 @@ export function operations({
           404,
         );
       const specs = many("spec");
+      const legacySMS = !!options.portalOTP || !!(options.marketing?.[id]?.portalOTP && sms.status(id).SMS && options.marketing[id].live);
+      const buyerDelivery = buyerSMS.publicStatus(id);
       return {
         brand: f.name,
         name: site.name,
@@ -1255,13 +1260,12 @@ export function operations({
         tour: site.tour,
         floorplan: site.floorplan,
         color: site.color,
-        sms:
-          !!options.portalOTP ||
-          !!(
-            options.marketing?.[id]?.portalOTP &&
-            sms.status(id).SMS &&
-            options.marketing[id].live
-          ),
+        sms: legacySMS,
+        buyerSMS: {
+          available: buyerDelivery.managed ? buyerDelivery.available : legacySMS,
+          message: buyerDelivery.managed ? buyerDelivery.message : "SMS codes are unavailable. Get your one-time code privately from the project team.",
+        },
+        buyerWhatsApp: { available: options.workspaceWA?.ready(id, "otp") === true, message: "WhatsApp buyer codes need workspace sender/template setup and explicit enablement." },
         partner: partner
           ? {
               agency: partner.agency,
@@ -1447,6 +1451,47 @@ export function operations({
       save("forward", ref, null, null, { fields });
       note(null, "WhatsApp listing awaiting owner review");
     }
+    function enquiry(site, b) {
+      const invalid = (message, name) => {
+        throw Object.assign(Error(message), { status: 400, enquiryField: name });
+      };
+      if (typeof b.name !== "string" || !b.name.trim() || b.name.length > 80 || /[\u0000-\u001f\u007f]/.test(b.name))
+        invalid("Enter your full name, up to 80 characters.", "name");
+      let phone;
+      try {
+        valid(typeof b.phone === "string" && b.phone.length <= 40);
+        phone = cleanPhone(b.phone);
+        valid(/^[1-9]\d{7,14}$/.test(phone));
+      } catch {
+        invalid("Enter a valid phone with country code, for example +91 98765 43210.", "phone");
+      }
+      const budget = typeof b.budget === "string" ? b.budget.trim() : "";
+      if ((b.budget != null && typeof b.budget !== "string") || (budget && (!/^\d{1,11}(\.\d{1,2})?$/.test(budget) || Number(budget) <= 0)))
+        invalid("Enter a positive budget in INR, or leave it blank.", "budget");
+      valid(typeof b.submission === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(b.submission), "Refresh this page and try again.", 400);
+      const accepted = { accepted: true, message: "Thank you. Your callback request has been received." };
+      const ref = site.project + "-" + b.submission;
+      if (rec("websiteEnquiry", ref)) return accepted;
+      // Persist the workspace cap across restarts. Apply capacity checks before
+      // looking up a phone so a public response cannot reveal an existing lead.
+      check(list("SELECT id FROM op_records WHERE firm=? AND kind='websiteEnquiry' AND at>? LIMIT 100", now() - 3600000).length < 100,
+        "Please try again later. Too many callback requests.", 429);
+      check(get("SELECT count(*) n FROM items WHERE firm=? AND kind='leads'").n < f.leads,
+        "Callback requests are unavailable right now. Please try again later.", 503);
+      if (blocked39(get, phone)) return accepted;
+      const existing = get("SELECT id,source FROM prospects WHERE firm=? AND phone=?", phone);
+      if (existing && (existing.source === "Erased" || rec("case39", existing.id) || rec("delete37", existing.id + "-website"))) return accepted;
+      const lead = existing?.id || crm.act({
+        op: "lead", name: b.name.trim(), phone, source: "Website", budget,
+      }).id;
+      const recent = get("SELECT id FROM op_records WHERE firm=? AND kind='websiteEnquiry' AND lead=? AND project=? AND at>? LIMIT 1", lead, site.project, now() - 60000);
+      const enquiry = save("websiteEnquiry", ref, lead, site.project, { budget: budget || null });
+      if (!recent) note(lead, "Website callback enquiry · " + site.name + " · /p/" + site.slug + " · Name: " + b.name.trim() + (budget ? " · Budget INR " + budget : " · Budget not provided"));
+      // A separate, purpose-specific consent never changes audience or portal access.
+      try { options.workspaceWA?.queue(id, site, enquiry, phone, b.whatsappBrochure === true, !!recent); }
+      catch { note(lead, "WhatsApp Brochure + Maps: Skipped · consent/delivery setup could not be recorded. Callback retained."); }
+      return accepted;
+    }
     return {
       perform,
       publicPage,
@@ -1454,6 +1499,7 @@ export function operations({
       register,
       rec,
       intake,
+      enquiry,
       save,
       update,
       many,
@@ -1463,12 +1509,13 @@ export function operations({
       download,
     };
   }
-  function issue(id, p, role, phone) {
+  function issue(id, p, role, phone, delivery = {}) {
     const code = String(randomInt(100000, 1000000));
     codes.set([id, p, role, phone].join("/"), {
       code,
       until: now() + 300000,
       left: 5,
+      ...delivery,
     });
     return code;
   }
@@ -1480,6 +1527,7 @@ export function operations({
     const row = one("SELECT * FROM op_sites WHERE slug=?", field(slug));
     const site = siteRow(row);
     check(site?.published, "Page unavailable", 404);
+    check(one("SELECT id FROM items WHERE firm=? AND id=? AND kind='projects'", row.firm, row.project), "Page unavailable", 404);
     const f = firm(row.firm);
     check(
       f && !f.paused && permits(f, "microsite_costsheet"),
@@ -1495,23 +1543,51 @@ export function operations({
       crm = erp.workspace(f.id, u, false, team, f);
     return { site, f, ctx: context(f, u, false, crm) };
   }
-  async function guest(b) {
+  async function guest(b, client = {}) {
     prune();
     const { site, f, ctx } = bySlug(b.slug),
       p = site.project,
       id = f.id;
+    if (b.op === "enquiry") {
+      // Only the HTTP handler supplies the peer address; ignore browser-supplied
+      // addresses and forwarding headers. Shared proxies may share this limit.
+      const address = client.address || "direct";
+      for (const [window, limit] of [[60000, 5], [3600000, 20]]) {
+        const k = "enquiry/" + id + "/" + address + "/" + window;
+        const rate = rates.get(k) || { until: now() + window, n: 0 };
+        check(rate.n < limit, "Please wait before requesting another callback.", 429);
+        rates.set(k, { ...rate, n: rate.n + 1 });
+      }
+      return tx(() => {
+        try { return ctx.enquiry(site, b); }
+        catch (error) {
+          if (error.enquiryField || [400, 429, 503].includes(error.status)) throw error;
+          // Never disclose identity, deletion restrictions, or assignment details.
+          throw Object.assign(Error("Callback requests are unavailable right now. Please try again later."), { status: 503 });
+        }
+      });
+    }
     if (b.cp) check(permits(f, "cp_marketing_kit"));
     if (b.role === "partner") check(permits(f, "cp_portal"));
     if (b.op === "page") return ctx.publicPage(site, b.cp);
     if (["request", "login"].includes(b.op)) {
-      const role = field(b.role),
-        phone = cleanPhone(b.phone),
-        k = [id, p, role, phone].join("/");
+      const role = field(b.role);
+      let phone;
+      try { phone = cleanPhone(b.phone); }
+      catch { throw Object.assign(Error("Enter a valid phone with country code, for example +91 98765 43210."), { status: 400, portalField: "phone" }); }
+      const k = [id, p, role, phone].join("/");
       valid(["buyer", "partner"].includes(role));
       if (b.op === "request") {
         const cfg = options.marketing?.[id];
+        valid(!b.delivery || ["sms", "whatsapp"].includes(b.delivery), "Choose SMS or WhatsApp for the buyer code.");
+        valid(b.delivery !== "whatsapp" || role === "buyer", "WhatsApp codes are available only for the buyer flow.");
+        const whatsapp = role === "buyer" && b.delivery === "whatsapp";
+        const buyerWARevision = whatsapp ? options.workspaceWA?.prepareOTP(id, phone) : null;
+        check(!whatsapp || buyerWARevision, "WhatsApp buyer codes need workspace setup.", 409);
+        const managedBuyer = !whatsapp && role === "buyer" && buyerSMS.publicStatus(id).managed;
+        const buyerSMSRevision = managedBuyer ? buyerSMS.prepare(id, phone) : null;
         check(
-          options.portalOTP ||
+          whatsapp || managedBuyer || options.portalOTP ||
             (cfg?.portalOTP === true &&
               cfg.live === true &&
               sms.status(id).SMS),
@@ -1519,17 +1595,24 @@ export function operations({
           409,
         );
         const rate = rates.get(id) || { until: now() + 3600000, n: 0 };
-        check(
-          rate.n < 30 && !rates.has(k),
-          "Please wait before requesting another code.",
-          429,
-        );
+        if (rate.n >= 30 || rates.has(k)) throw Object.assign(Error("Please wait before requesting another code."), {
+          status: 429, portalField: "action", retryAfter: Math.max(1, Math.ceil(((rate.n >= 30 ? rate.until : rates.get(k).until) - now()) / 1000)),
+        });
         rate.n++;
         rates.set(id, rate);
         rates.set(k, { until: now() + 60000 });
-        const code = issue(id, p, role, phone);
+        const code = issue(id, p, role, phone, { delivered: false, ...(managedBuyer ? { buyerSMSRevision } : {}), ...(whatsapp ? { buyerWARevision } : {}) });
+        const challenge = codes.get(k);
         try {
-          if (options.portalOTP) await options.portalOTP(phone, code);
+          if (whatsapp) {
+            const result = await options.workspaceWA.sendOTP(id, phone, code, buyerWARevision);
+            check(result.status === "Accepted", result.reason || "WhatsApp code delivery was not confirmed. Wait a minute before requesting a new code.", 503);
+            check(options.workspaceWA.validOTP(id, phone, buyerWARevision), "WhatsApp setup changed. Request a fresh code after setup is enabled.", 409);
+          } else if (managedBuyer) {
+            const result = await buyerSMS.send(id, phone, "Your Pillar buyer code is " + code + ". Valid for five minutes.", buyerSMSRevision);
+            check(result.status === "Accepted", result.message || "SMS delivery could not be confirmed. Wait one minute before requesting a new code.", 503);
+            check(buyerSMS.valid(id, phone, buyerSMSRevision), "Buyer SMS settings changed. Request a new code after setup is enabled.", 409);
+          } else if (options.portalOTP) await options.portalOTP(phone, code);
           else
             check(
               (await sms.deliver(
@@ -1546,15 +1629,26 @@ export function operations({
                 },
               )) === "Accepted",
             );
-        } catch {
-          codes.delete(k);
-          check(false, "SMS unavailable.", 503);
+          check(codes.get(k) === challenge && challenge.until > now(), "This code was replaced or expired. Wait one minute and request a new code.", 409);
+          challenge.delivered = true;
+        } catch (error) {
+          if (codes.get(k) === challenge) codes.delete(k);
+          throw Object.assign(Error((managedBuyer || whatsapp) && [409, 503].includes(error.status) ? error.message : (whatsapp ? "WhatsApp" : "SMS") + " unavailable. Wait one minute and try again, or contact the project team."), { status: 503, portalField: "action", retryAfter: 60 });
         }
-        return {};
+        return { message: (whatsapp ? "WhatsApp" : "SMS") + " code requested. Provider acceptance is separate from receipt; check your phone. The code expires in five minutes.", retryAfter: 60 };
       }
       const challenge = codes.get(k);
+      if (challenge?.buyerWARevision && !options.workspaceWA?.validOTP(id, phone, challenge.buyerWARevision)) {
+        codes.delete(k);
+        throw Object.assign(Error("This WhatsApp code is no longer valid. Request a fresh code after workspace setup is enabled."), { status: 403, portalField: "code" });
+      }
+      if (challenge?.buyerSMSRevision && !buyerSMS.valid(id, phone, challenge.buyerSMSRevision)) {
+        codes.delete(k);
+        throw Object.assign(Error("This code is no longer valid. Ask the project team to check Buyer SMS setup, then request a new code."), { status: 403, portalField: "code" });
+      }
       if (challenge && --challenge.left <= 0) codes.delete(k);
-      check(challenge && challenge.code === b.code, "Invalid or expired code.");
+      if (!(challenge && challenge.until > now() && challenge.delivered !== false && challenge.code === b.code))
+        throw Object.assign(Error("Invalid or expired code. Check the code or request a new one."), { status: 403, portalField: "code" });
       codes.delete(k);
       return tx(() => {
         let subject;
@@ -1786,7 +1880,7 @@ export function operations({
       );
     }
   }
-  return { context, guest, tick, eligible };
+  return { context, guest, tick, eligible, buyerSMSAct: buyerSMS.act };
 }
 
 // The local model can suggest missing verbatim spans only. A person reviews every draft.

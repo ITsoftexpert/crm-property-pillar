@@ -101,13 +101,11 @@ function signupPhone(google = false) {
       "tel",
       'autocomplete="tel" placeholder="+91 98765 43210"',
     ) +
-    '<p class="signup-note">' +
     (settings.signupVerification === "preview"
-      ? "Simulation only · Open Signup-preview.txt in the private pilot folder for each test code. No messages are sent."
-      : google
+      ? ""
+      : '<p class="signup-note">' + (google
         ? "We will send a WhatsApp code to verify your number."
-        : "Verify your email first, then enter the code sent to your WhatsApp. These codes are for account access only.") +
-    "</p>"
+        : "Verify your email first, then enter the code sent to your WhatsApp. These codes are for account access only.") + "</p>")
   );
 }
 function signupChallenge(f, result) {
@@ -135,7 +133,7 @@ function signupChallenge(f, result) {
     (wa ? "Email verified · Verify WhatsApp" : "Step 1 of 2 · Verify email") +
     '</strong><p aria-live="polite">' +
     (preview
-      ? "Use the latest test code in Signup-preview.txt."
+      ? "Enter your eight-digit verification code."
       : "Enter the code sent to " + esc(target) + ".") +
     ' Valid for 5 minutes. Never share this code.</p><input type="hidden" name="challenge" value="' +
     esc(result.challenge) +
@@ -180,7 +178,7 @@ function auth(mode) {
  ${form(login ? "login" : "signup", (login ? "" : join ? input("Invitation code", "invite") : input("Company name", "company")) + input("Email address", "email", "email") + (login ? "" : signupPhone()) + input("Password · 12+ characters", "password", "password", 'minlength="12"') + (login || join ? "" : trialChoice() + (settings.trialDays ? "<p>Start on Free or try Growth. No card required. Trial returns to Free automatically.</p>" : "<p>Start on Free. No card required.</p>")), login ? "Sign in →" : join ? "Accept invitation" : "Create workspace →")}
  ${login && settings.partner ? "<details><summary>ThePropertyPillar sign-in</summary>" + form("partnerlogin", input("Linked email", "portalEmail", "email") + input("One-minute portal code", "grant", "password") + factorField("portalOtp"), "Verify and sign in") + "</details>" : ""}
  ${login && googleEnabled ? btn("Continue with Google", "googlestart", "", "ghost") : ""}
- <footer>${settings.environment === "hosted" ? esc(settings.product) : settings.environment === "staging" ? "Staging · Use test data only" : "Local pilot · Use test data only"}</footer></article></div>`;
+ </article></div>`;
 }
 function events() {
   return (
@@ -402,6 +400,7 @@ function featureTab(name) {
 }
 function content() {
   if (page === "Security") return securityPage();
+  if (page === "Signup Delivery") return s.u.admin ? PlatformSignup.view(s.platformSignup) : "<article>Platform Super Admin access required.</article>";
   if (page === "My assignments") return window.agencyBoard();
   if (s.locked)
     return "<article>Workspace unavailable. Check your seat or suspension status with the owner.</article>";
@@ -436,7 +435,7 @@ function content() {
 function render() {
   VoiceDesk.stop();
   const tabs = s.u.admin
-    ? ["Companies", "Agency tasks", "Plans", "Activity"]
+    ? ["Companies", "Agency tasks", "Plans", "Activity", "Signup Delivery"]
     : [
         "Overview",
         ...(s.owner ? ["Command Center", "Workforce", "Communication"] : []),
@@ -466,7 +465,7 @@ function render() {
   for (let i = tabs.length - 1; i >= 0; i--)
     if (!featureTab(tabs[i])) tabs.splice(i, 1);
   tabs.push("Security");
-  if (s.setup) {
+  if (s.setup && !(s.u.admin && page === "Signup Delivery")) {
     page = "Security";
     root.innerHTML =
       '<div class="wrap"><h2>Secure your admin account</h2>' +
@@ -490,12 +489,20 @@ function render() {
 }
 async function refresh() {
   s = await api("state");
+  if (page === "Signup Delivery" && s.u.admin)
+    s.platformSignup = await api("signupdelivery", { op: "state" });
   if (!featureTab(page)) page = "Overview";
+  if (["Integrations", "Site visits"].includes(page) && s.owner && !s.locked)
+    s.calendar = await api("workspacecalendar", { op: "state", workspace: s.u.firm });
   if (page === "Integrations" && s.owner && !s.locked) {
     s.leadSources = await api("leadsources", { op: "state" });
     s.desk = await api("opsdesk", { op: "state" });
     s.bridge = await api("bridge", { op: "state" });
     s.vendor = await api("vendor", { op: "state" });
+    s.workspaceEmail = await api("workspaceemail", { op: "state", workspace: s.u.firm });
+    s.buyerSMS = await api("buyerportalsms", { op: "state", workspace: s.u.firm });
+    s.workspaceWA = await api("workspacewa", { op: "state", workspace: s.u.firm });
+    s.localVoice = await api("localvoice", { op: "state", workspace: s.u.firm });
   }
   if (page === "Sales performance" && !s.u.admin && !s.locked)
     s.revenue = await api("revenue", { op: "state" });
@@ -589,6 +596,8 @@ async function act(a, v, d = {}) {
     }
     if (a === "nav") {
       page = v;
+      if (v === "Signup Delivery") history.replaceState(null, "", "/signup-delivery");
+      else if (location.pathname === "/signup-delivery") history.replaceState(null, "", "/");
       invite = "";
       return await refresh();
     }
@@ -762,7 +771,7 @@ async function act(a, v, d = {}) {
     if (d.challenge && d.phone && ["signup", "googlelogin"].includes(a)) {
       msg(
         settings.signupVerification === "preview"
-          ? "Test signup complete. Welcome preview saved."
+          ? "Account created. Welcome to " + settings.product + "."
           : "Welcome! Your account is ready.",
       );
       return;
@@ -776,6 +785,29 @@ async function act(a, v, d = {}) {
   }
 }
 root.onclick = (e) => {
+  const localVoiceButton = e.target.closest("[data-lv-action]");
+  if (localVoiceButton) return LocalVoiceSetup.click(localVoiceButton);
+  const waButton = e.target.closest("[data-ww-action]");
+  if (waButton) return WorkspaceWA.click(waButton);
+  const buyerSMSButton = e.target.closest("[data-buyer-sms-action]");
+  if (buyerSMSButton) return BuyerPortalSMS.click(buyerSMSButton);
+  const calendarButton = e.target.closest("[data-calendar-action]");
+  if (calendarButton) return WorkspaceCalendar.click(calendarButton);
+  const signupSetup = e.target.closest("[data-platform-setup]");
+  if (signupSetup) {
+    e.preventDefault();
+    const setup = root.querySelector("#signup-verification");
+    if (setup.matches("details")) setup.open = true;
+    setup.querySelector("summary")?.focus();
+    setup.scrollIntoView({ block: "start" });
+    return;
+  }
+  const platformTest = e.target.closest("[data-platform-email-test]");
+  if (platformTest) return PlatformSignup.submit(platformTest.closest("form"), "test");
+  const platformEmailSave = e.target.closest("[data-platform-email-save]");
+  if (platformEmailSave) return PlatformSignup.submit(platformEmailSave.closest("form"), "save-email");
+  const emailButton = e.target.closest("[data-email-action]");
+  if (emailButton) return WorkspaceEmail.click(emailButton);
   if (e.target.hasAttribute("data-pager29"))
     return Conversion.filter(+e.target.dataset.pager29);
   const exp = e.target.closest("[data-export]");
@@ -807,6 +839,13 @@ root.onclick = (e) => {
 root.onsubmit = (e) => {
   e.preventDefault();
   if (e.target.dataset.a === "leadsources") return LeadSources.submit(e.target);
+  if (e.target.dataset.platformPasskey) return PlatformPasskeys.enroll(e.target);
+  if (e.target.dataset.platformSignup) return PlatformSignup.submit(e.target);
+  if (e.target.dataset.workspaceEmail) return WorkspaceEmail.submit(e.target);
+  if (e.target.dataset.workspaceCalendar) return WorkspaceCalendar.submit(e.target);
+  if (e.target.dataset.buyerSms) return BuyerPortalSMS.submit(e.target);
+  if (e.target.dataset.workspaceWa) return WorkspaceWA.submit(e.target);
+  if (e.target.dataset.localVoice) return LocalVoiceSetup.submit(e.target);
   if (e.target.id === "import31")
     return act("intake", null, {
       file: e.target.querySelector("input").files[0],
@@ -840,7 +879,13 @@ root.addEventListener("input", (e) => {
         ? ""
         : "none";
 });
+root.addEventListener("input", (e) => {
+  if (["gmailAddress", "appPassword"].includes(e.target.name) && e.target.form?.dataset.platformSignup && !e.target.form.dataset.pending)
+    PlatformSignup.provider(e.target.form);
+});
 root.onchange = (e) => {
+  if (e.target.name === "provider" && e.target.form?.dataset.workspaceEmail) return WorkspaceEmail.provider(e.target.form);
+  if (e.target.name === "provider" && e.target.form?.dataset.platformSignup) return PlatformSignup.provider(e.target.form);
   if (e.target.form?.dataset.a === "performance" && e.target.name === "network")
     for (const el of e.target.form.querySelectorAll("fieldset"))
       el.disabled = el.hidden = el.dataset.network !== e.target.value;
@@ -856,12 +901,15 @@ root.onchange = (e) => {
 };
 (async () => {
   const route = location.hash;
+  if (["#calendar-connected", "#calendar-error", "#buyer-portal-sms", "#workspace-whatsapp", "#local-twilio-voice"].includes(route)) page = "Integrations";
   if (route && location.pathname !== "/social")
     history.replaceState(null, "", "/");
   settings = await api("features");
   googleEnabled = settings.google;
   logo = '<div class="logo"><i></i>' + esc(settings.product) + "</div>";
   if (location.pathname === "/integrations") page = "Integrations";
+  if (location.pathname === "/communication") page = "Communication";
+  if (location.pathname === "/signup-delivery") page = "Signup Delivery";
   if (location.pathname === "/growth-hub") page = "Growth Hub";
   if (location.pathname === "/revenue") page = "Sales performance";
   if (location.pathname === "/conversion") page = "Lead conversion";
@@ -881,6 +929,14 @@ root.onchange = (e) => {
   if (route === "#google") await afterGoogle();
   if (route === "#google-error")
     msg("Google sign-in expired or was cancelled.");
+  if (route === "#calendar-connected") {
+    msg("Google access saved. Check connection, then Enable sync.");
+    document.getElementById("google-calendar")?.scrollIntoView({ block: "start" });
+  }
+  if (route === "#calendar-error") msg("Google Calendar authorization was cancelled or expired. Connect again from Business tools.");
+  if (route === "#buyer-portal-sms") document.getElementById("buyer-portal-sms")?.scrollIntoView({ block: "start" });
+  if (route === "#workspace-whatsapp") document.getElementById("workspace-whatsapp")?.scrollIntoView({ block: "start" });
+  if (route === "#local-twilio-voice") document.getElementById("local-twilio-voice")?.scrollIntoView({ block: "start" });
 })().catch((e) => msg(e.message));
 if ("serviceWorker" in navigator)
   navigator.serviceWorker

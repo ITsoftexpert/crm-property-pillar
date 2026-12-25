@@ -13,6 +13,12 @@ Private pilot. An owner opens **Communication** in a company workspace. Live cal
 
 ## Voice transport
 
+### Current localhost Twilio test
+
+Use **Workspace Owner → Integrations → Local Twilio Voice test** for a local SQLite test with one purchased +1 sender and one verified +91 recipient. Save the encrypted account credentials and a separate public HTTPS callback origin through the UI, check local readiness and explicitly enable test mode. These actions place no call. Keep `CRM_ORIGIN` unset for the laptop. The existing Calls → Schedule outbound call form still requires the buyer, permission reference, consent and typed CALL; Provider default and recording off are mandatory for the local test.
+
+Forward only POST `/voice/{call-reference}/answer`, `/voice/{call-reference}/status` and numbered interaction paths from your trusted public HTTPS endpoint to the dedicated loopback Voice listener (`http://127.0.0.1:57121` by default). Keep path, query, form parameters and Twilio signature unchanged. Do not forward the dashboard, login or application API on 57120. No tunnel is opened automatically. See the local Twilio Voice section of RUNTIME.md for setup, entitlement/readiness checks, final callback troubleshooting and the manual test. Hosted configuration below keeps its existing behavior.
+
 The adapter supports scheduled outbound Twilio calls with alternating speech and keypad prompts. This is a turn-based assistant. Staff handoff creates a CRM action. There is no live transfer to a telephone agent or inbound switchboard. English (India) and Hindi (India) are selectable. Hindi answers can include Hinglish. Check pronunciation with your provider.
 
 For a private provider test use the existing canonical HTTPS origin and a protected JSON file outside the repository referenced by CRM_VOICE_FILE. It accepts firm (numeric workspace ID), sid (account SID), token (auth token), from (verified E.164 number), allow (array of approved E.164 destinations) and live (boolean). The adapter binds one provider account to one workspace per process. Keep live false outside a deliberate provider test. Do not send credentials over chat. Calls and recordings can incur charges. Never enable live traffic from a restored test database.

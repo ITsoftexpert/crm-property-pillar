@@ -42,6 +42,7 @@ export async function upgrade20(cfg) {
       "CREATE TABLE IF NOT EXISTS voice_preferences(uid BIGINT PRIMARY KEY REFERENCES users,preferences TEXT NOT NULL);",
     );
     await db.query(leadIntegrationPostgresDDL);
+    await db.query("CREATE TABLE IF NOT EXISTS platform_passkeys(id TEXT PRIMARY KEY,uid BIGINT NOT NULL REFERENCES users,public_key TEXT NOT NULL,counter BIGINT NOT NULL,transports TEXT NOT NULL,created BIGINT NOT NULL)");
     await db.query("SELECT id FROM op_records LIMIT 1");
     await db.query("COMMIT");
     console.log("Phase 20 schema verified");

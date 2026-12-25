@@ -85,6 +85,10 @@ const VoiceDesk = (() => {
       "</select></label>";
     const language =
       '<label>Voice language<select name="lang"><option value="en-IN">English · India</option><option value="hi-IN">Hindi</option><option value="hinglish">Hinglish</option></select></label>';
+    const realPeople = d.localTest
+      ? '<label>Verified test buyer<select required name="lead"><option value="">Choose the test buyer</option>' +
+        s.crm.leads.filter(l => "+" + l.phone === d.callSetup?.recipient).map(l => '<option value="' + l.id + '">' + lead(l.id) + " · +" + e(l.phone) + "</option>").join("") + "</select></label>"
+      : people;
     const sessionLanguage = ["hi", "hindi"].includes(
       window.PillarVoice?.prefs().listen,
     )
@@ -116,19 +120,25 @@ const VoiceDesk = (() => {
             ? "Schedule Exotel agent call"
             : "Schedule outbound call",
           "<p>Only allowlisted numbers. One call per day. Time uses this device’s time zone.</p>" +
+            (d.localTest ? "<p>Local test · From " + e(d.callSetup.from) + " → " + e(d.callSetup.recipient) + ". Provider default voice, recording off. Readiness does not verify the public forward.</p>" +
+              (!s.crm.leads.some(l => "+" + l.phone === d.callSetup.recipient) ? "<p>Create the CRM test lead with the saved verified +91 number before authorizing.</p>" : "") : "") +
             form(
               "start",
               hide("live", "yes") +
-                people +
+                realPeople +
                 language +
-                (d.provider === "exotel"
+                (d.localTest
+                  ? '<label>Customer call voice<select name="speaker"><option value="">Provider default</option></select></label>'
+                  : d.provider === "exotel"
                   ? ""
                   : window.PillarVoice.picker(
                       "Customer call voice",
                       "Provider default",
                     )) +
                 '<label>When · blank calls now<input name="due" type="datetime-local"></label><label>Permission reference<input name="evidence" maxlength="180" required></label>' +
-                (d.provider === "exotel"
+                (d.localTest
+                  ? "<p>Recording off for the local Twilio test.</p>"
+                  : d.provider === "exotel"
                   ? ""
                   : check("record", "Record this call with prior permission")) +
                 check(
@@ -141,7 +151,8 @@ const VoiceDesk = (() => {
         )
       : card(
           "Outbound calls",
-          "<p>Disabled on this pilot. Live calls require a verified number, private provider configuration, an allowlist and buyer permission.</p>",
+          "<p>" + e(d.callSetup?.reason || "Live calls require a verified number, private provider configuration, an allowlist and buyer permission.") + "</p>" +
+            (d.callSetup?.runtime ? '<a href="/integrations#local-twilio-voice">Open local Twilio Voice setup</a>' : ""),
         );
     const calls = d.calls
       .map((r) => {
@@ -183,6 +194,7 @@ const VoiceDesk = (() => {
           " " +
           e(r.review) +
           "</p>" +
+          (r.localVoiceRevision ? '<div class="vc-provider-status"><p>Provider acceptance: ' + (r.sid ? "Accepted" : "Unconfirmed") + (r.sid ? " · Call SID: " + e(r.sid) : "") + '</p><p>Answer callback: ' + (r.answerAt ? e(when(r.answerAt)) : "Not received") + " · Final status callback: " + (r.final ? e(r.providerStatus || "Received") : "Pending") + (r.lastStatusAt ? " · Last callback " + e(when(r.lastStatusAt)) : "") + '</p><p>Voice callback origin: ' + e(r.callbackOrigin) + '</p>' + (r.dialError ? '<p class="vc-error">' + e(r.dialError) + '</p>' : "") + (r.sid && !r.final ? '<p>Acceptance does not mean the call completed. If Twilio shows Completed, check its Call SID → Request Inspector/webhook errors, your Voice-only HTTPS forward, and the status callback path. Refresh here after callbacks arrive.</p>' : "") + '</div>' : "") +
           rows +
           report(r.analysis) +
           (practice
@@ -415,6 +427,10 @@ const VoiceDesk = (() => {
       return;
     working = true;
     f.setAttribute("aria-busy", "true");
+    const buttons = [...f.querySelectorAll("button")].map(button => [button, button.disabled, button.textContent]);
+    buttons.forEach(([button]) => button.disabled = true);
+    const button = f.querySelector('button:not([type="button"])');
+    if (button) button.textContent = b.live ? "Authorizing once…" : "Saving…";
     try {
       for (const k of ["live", "record", "consent", "keypad"]) b[k] = !!b[k];
       if (b.due) b.due = new Date(b.due).getTime();
@@ -432,6 +448,7 @@ const VoiceDesk = (() => {
     } finally {
       working = false;
       f.removeAttribute("aria-busy");
+      buttons.forEach(([button, disabled, label]) => { button.disabled = disabled; button.textContent = label; });
     }
   }
   async function click(el) {

@@ -369,6 +369,33 @@ export function sales({
         turn(t, "System", "Monthly AI allowance reached. Team review needed.");
         return { id: t.id };
       }
+      if (external && Array.isArray(b.projectCandidates)) {
+        p.portalScoped = true;
+        const candidates = b.projectCandidates.map(k => project(k)).filter(r => {
+          const site = r && get("SELECT details FROM op_sites WHERE firm=? AND project=?", r.id);
+          return site && JSON.parse(site.details).published;
+        });
+        let selected = candidates.find(r => r.id === b.projectContext) || candidates.find(r => z.includes(normalize(r.name)));
+        if (!selected && /^[1-9]\d?$/.test(z) && Array.isArray(p.awaitingProjects)) selected = candidates.find(r => r.id === p.awaitingProjects[Number(z) - 1]);
+        if (b.projectUnavailable || !candidates.length) {
+          run("UPDATE threads SET mode='Human',due=NULL WHERE id=?", t.id);
+          turn(t, "System", "Project is unpublished or unavailable. Staff handoff required.", "Project context");
+          return { id: t.id };
+        }
+        if (!selected) {
+          delete p.project; delete p.offer;
+          p.awaitingProjects = candidates.map(r => r.id);
+          p.pending = /visit|tour|appointment/.test(z) ? "visit" : text;
+          run("UPDATE threads SET profile=?,due=NULL WHERE id=?", JSON.stringify(p), t.id);
+          const answer = "Which project do you mean? Reply with its number or name.\n" + candidates.map((r, i) => (i + 1) + ". " + r.name).join("\n");
+          turn(t, "Assistant", answer, "Project clarification");
+          return { id: t.id, answer };
+        }
+        if (p.project !== selected.id) delete p.offer;
+        p.project = selected.id;
+        p.enquiry = b.enquiryContext;
+        delete p.awaitingProjects;
+      }
       if (
         /^(?:book|book unit|book flat|booking link|reserve unit|बुकिंग)[.! ]*$/i.test(
           z,
@@ -376,7 +403,11 @@ export function sales({
         !b.voice
       ) {
         delete p.offer;
-        const link = buyerLink?.(f, l);
+        let link = buyerLink?.(f, l);
+        if (p.portalScoped && link) {
+          const site = get("SELECT slug FROM op_sites WHERE firm=? AND project=?", p.project);
+          if (!site || !link.endsWith("/p/" + site.slug)) link = null;
+        }
         const answer = link
           ? "Open " +
             link +
@@ -388,7 +419,7 @@ export function sales({
       }
       const allProjects = list(
         "SELECT * FROM items WHERE firm=? AND kind='projects'",
-      );
+      ).filter(r => !p.portalScoped || (() => { const s = get("SELECT details FROM op_sites WHERE firm=? AND project=?", r.id); return s && JSON.parse(s.details).published; })());
       const named = allProjects
         .filter((x) => z.includes(normalize(x.name)))
         .sort((a, b) => b.name.length - a.name.length)[0];
@@ -403,7 +434,7 @@ export function sales({
       if (reset) {
         delete p.offer;
         delete p.bhk;
-        delete p.project;
+        if (!p.portalScoped) delete p.project;
         delete p.interest;
       }
       if (
@@ -438,7 +469,7 @@ export function sales({
       p.interest = Math.max(p.interest || 0, model.interest || 0);
       const pending = p.project ? p.pending : null;
       if (pending) delete p.pending;
-      if (!named && /^(visit|reschedule)$/.test(z)) {
+      if (!p.portalScoped && !named && /^(visit|reschedule)$/.test(z)) {
         const recovery = get(
           "SELECT body,at FROM op_records WHERE firm=? AND lead=? AND kind='recovery' ORDER BY id DESC LIMIT 1",
           l.id,
@@ -462,6 +493,28 @@ export function sales({
         ) ||
         (model.intent === "visit" &&
           /see|walk|show|inspect|meet|milna|आना|दिखाओ/.test(z));
+      if (p.portalScoped && !askVisit && /brochure|google maps|map|location|pin/.test(z)) {
+        const row = get("SELECT details FROM op_sites WHERE firm=? AND project=?", p.project);
+        const site = row && JSON.parse(row.details), links = [];
+        if (site?.published && site.brochure && /^https:\/\//.test(site.brochure)) links.push(site.name + " brochure: " + site.brochure);
+        if (/brochure/.test(z) && !links.length) {
+          const delivered = list("SELECT body FROM op_records WHERE firm=? AND kind='waBrochure' AND lead=? AND project=?", l.id, p.project)
+            .map(r => JSON.parse(r.body)).some(j => ["Delivered", "Read"].includes(j.status) || (b.contextMessage && j.remote === b.contextMessage));
+          if (delivered) links.push("Please check the PDF attached to this project's brochure message. Type AGENT if you cannot find it.");
+          else {
+            run("UPDATE threads SET mode='Human',due=NULL,profile=? WHERE id=?", JSON.stringify(p), t.id);
+            turn(t, "System", "Buyer requested the brochure. No published link or confirmed brochure attachment is available; staff handoff required.", "Project context");
+            return { id: t.id };
+          }
+        }
+        if (site?.published && site.coords?.length === 2 && site.coords.every(Number.isFinite)) links.push("Google Maps: https://www.google.com/maps?q=" + site.coords.join(","));
+        if (links.length) {
+          const answer = links.join("\n");
+          run("UPDATE threads SET profile=?,due=NULL WHERE id=?", JSON.stringify(p), t.id);
+          turn(t, "Assistant", answer, "Published project");
+          return { id: t.id, answer };
+        }
+      }
       const confirm =
         /^(confirm|yes confirm|confirm visit|haan confirm|पक्का)[.! ]*$/.test(
           z,
@@ -473,6 +526,8 @@ export function sales({
       const subject = named ? z.replace(normalize(named.name), "") : z;
       const knowledge =
         Boolean(pending) ||
+        (p.portalScoped && !askVisit && /\?|\b(what|how|when|where|why|kya|kab|kaise|kaun)\b/.test(z) &&
+          !/\b(price|budget|available|availability|stock|options|bhk|bedroom|visit|tour|slot|loan|emi|finance)\b/.test(z)) ||
         /amenit|club|pool|park|metro|rera|address|location|possession|facilit|स्कूल|सुविधा/.test(
           subject,
         ) ||
@@ -500,8 +555,9 @@ export function sales({
       const chosen = available[p.offset];
       const pr = project(p.project || chosen?.project);
       const scheduled = get(
-        "SELECT * FROM tours WHERE firm=? AND lead=? AND status='Scheduled' ORDER BY at",
+        "SELECT * FROM tours WHERE firm=? AND lead=? AND status='Scheduled'" + (p.portalScoped ? " AND project=?" : "") + " ORDER BY at",
         l.id,
+        ...(p.portalScoped ? [p.project] : []),
       );
       const hi =
         /\b(hai|chahiye|mujhe|kya|kal|haan|dikhao|batao|lakh|crore|karna)\b|[\u0900-\u097F]/.test(
@@ -757,7 +813,17 @@ export function sales({
                   );
               })
             : [];
-        const best = lines.sort((a, b) => b.rank - a.rank)[0];
+        let best = lines.sort((a, b) => b.rank - a.rank)[0];
+        if (!best && p.portalScoped) {
+          const row = get("SELECT details FROM op_sites WHERE firm=? AND project=?", p.project);
+          const site = row && JSON.parse(row.details);
+          if (site?.published && keys.some(k => normalize(site.summary || "").includes(k))) best = { line: site.summary, name: "Published project", page: 1 };
+          if (!best) {
+            run("UPDATE threads SET mode='Human',due=NULL,profile=? WHERE id=?", JSON.stringify(p), t.id);
+            turn(t, "System", "The answer is not supported by published project data. Staff handoff required.", "Project context");
+            return { id: t.id };
+          }
+        }
         answer = best
           ? pr.name +
             " · " +
