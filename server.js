@@ -7,6 +7,8 @@ import { preflight } from "./preflight32.js";
 import { cut38, joined } from "./engine38.js";
 import { desk, tree, analytic } from "./desk37.js";
 import { integrationHub } from "./integrations.js";
+import { paymentSetup } from "./payment-setup.js";
+import { financeIntegrations } from "./finance-integrations.js";
 import { leadIntegrations } from "./lead-integrations.js";
 import { intake } from "./intake.js";
 import { revenueEngine, localCoach } from "./revenue.js";
@@ -678,6 +680,9 @@ export function app(path, now = Date.now, options = {}) {
     audit,
     deliverable,
   });
+  const paymentsSetup = paymentSetup({ options, one, all, run, tx, now, audit, check, pay });
+  const financeConnections = financeIntegrations({ options, one, all, run, tx, now, firm, ops, pay, bridge, flow,
+    workspaceMail, check, audit, deliverable });
   const membership = (f, u) =>
     one("SELECT role FROM members WHERE firm=? AND user=?", f, u);
   const count = (f, k) =>
@@ -1022,7 +1027,7 @@ export function app(path, now = Date.now, options = {}) {
       }
       if (options.requireAdminMFA && (u.admin || employee) && !u.security.mfa) {
         check(
-          action === "state" || (u.admin && action === "signupdelivery" && b.op === "state"),
+          action === "state" || (u.admin && ["signupdelivery","paymentsetup"].includes(action) && b.op === "state"),
           "Set up your authenticator before continuing.",
         );
         if (action === "state") return { u, setup: true };
@@ -1118,6 +1123,17 @@ export function app(path, now = Date.now, options = {}) {
       if (action === "googlelink") return security.start(h);
       if (employee && action === "delivery") return packages.manage(u, b);
       if (employee && action === "state") u.agency = packages.board(u);
+      if (action === "paymentsetup") {
+        check(u.admin, "Platform Super Admin access required.", 403);
+        if (b.op !== "state") {
+          if (b.passkeyProof) passkeys.consume(h, u.id, b.passkeyProof, b);
+          else { check(u.security.mfa, "Set up Windows Hello or an authenticator before managing platform payments.", 403); security.verify(u, b.otp); }
+        }
+        const authorize = () => check(one("SELECT u.id FROM users u JOIN sessions s ON s.user=u.id WHERE s.hash=? AND u.id=? AND u.admin=1 AND s.expires>?", h, u.id, now()), "Sign in again as Platform Super Admin.", 401);
+        const result = paymentsSetup.act(u, b, model.origin, authorize);
+        const present = value => ({ ...value, mfa: !!u.security.mfa, ...passkeys.state(u.id) });
+        return typeof result === "function" ? async () => present(await result()) : present(result);
+      }
       if (action === "signupdelivery") {
         check(u.admin, "Platform Super Admin access required.", 403);
         const state = () => ({ ...signupSettings.state(), mfa: !!u.security.mfa, ...passkeys.state(u.id) });
@@ -1527,6 +1543,17 @@ export function app(path, now = Date.now, options = {}) {
           field,
         });
       }
+      if (action === "finance") {
+        check(owner && b.workspace === id, "Only the current workspace owner can manage finance connections.", 403);
+        check(!options.requireAdminMFA || u.security.mfa || b.op === "state", "Enable the authenticator in Security first.", 403);
+        return financeConnections.act(f, u, b);
+      }
+      if (action === "paymentrecover") {
+        check(owner && b.workspace === id && typeof b.ref === "string" &&
+          one("SELECT ref FROM orders WHERE ref=? AND firm=?", b.ref, id), "Order unavailable.", 404);
+        return () => pay.recover(b.ref, () => check(one("SELECT hash FROM sessions WHERE hash=? AND firm=? AND expires>?", h, id, now()) &&
+          one("SELECT user FROM members WHERE firm=? AND user=? AND role='Owner'", id, u.id), "Workspace session changed.", 403), b.remote);
+      }
       if (action === "workspaceemail") {
         check(owner && b.workspace === id, "Only the current workspace owner can manage email.", 403);
         check(!options.requireAdminMFA || u.security.mfa || b.op === "state",
@@ -1910,6 +1937,7 @@ export function app(path, now = Date.now, options = {}) {
     "/embedded.js": ["embedded.js", "text/javascript"],
     "/vendor33.js": ["vendor33.js", "text/javascript"],
     "/integrations.js": ["integrations.js", "text/javascript"],
+    "/finance-integrations.js": ["finance-integrations.js", "text/javascript"],
     "/lead-integrations.js": ["lead-integrations.js", "text/javascript"],
     "/workspace-email.js": ["workspace-email.js", "text/javascript"],
     "/workspace-calendar.js": ["workspace-calendar.js", "text/javascript"],
@@ -1917,6 +1945,7 @@ export function app(path, now = Date.now, options = {}) {
     "/workspace-whatsapp.js": ["workspace-whatsapp.js", "text/javascript"],
     "/local-voice.js": ["local-voice.js", "text/javascript"],
     "/integrations": ["index.html", "text/html"],
+    "/payment-setup": ["index.html", "text/html"],
     "/communication": ["index.html", "text/html"],
     "/signup-delivery": ["index.html", "text/html"],
     "/help.js": ["help.js", "text/javascript"],
@@ -2039,6 +2068,11 @@ export function app(path, now = Date.now, options = {}) {
         const match = path.match(/^\/lead-hooks\/(meta|google)(?:\/([a-f0-9-]{36}))?$/);
         check(match && (match[1] === "meta" || match[2]), "Webhook unavailable.", 404);
         return await leadSources.hook(req, res, match[1], match[2]);
+      }
+      if (path.startsWith("/finance-hooks/")) {
+        const match = path.match(/^\/finance-hooks\/([1-9]\d{0,12})\/custom$/);
+        check(match && req.headers.host === host, "Feed unavailable.", 404);
+        return await financeConnections.hook(req, res, Number(match[1]));
       }
       if (path === "/ads/google" || path === "/ads/meta")
         return await flow.hook(req, res, path);
@@ -2212,7 +2246,7 @@ export function app(path, now = Date.now, options = {}) {
           "Set-Cookie",
           "sid=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0" + secure,
         );
-      if (["vendor", "workspaceemail", "workspacecalendar", "buyerportalsms", "workspacewa", "localvoice", "passkey", "signupdelivery"].includes(action)) {
+      if (["vendor", "workspaceemail", "workspacecalendar", "buyerportalsms", "workspacewa", "localvoice", "passkey", "signupdelivery", "paymentsetup", "finance", "paymentrecover"].includes(action)) {
         const result = api(action, key, b, { origin, local: !external && ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress) });
         const value = typeof result === "function" ? await result() : result;
         if (action === "workspacecalendar" && value.oauthCookie) {
@@ -2240,7 +2274,7 @@ export function app(path, now = Date.now, options = {}) {
         const out = action === "erp" ? api(action, key, b) : await ops.guest(b, { address: req.socket.remoteAddress });
         return res.end(JSON.stringify(await deliverable(await out)));
       }
-      if (action === "features") return res.end(JSON.stringify(features));
+      if (action === "features") return res.end(JSON.stringify({ ...features, partner: features.partner || financeConnections.partnerReady() }));
       if (action === "googlestart" || action === "googlelink") {
         const googleOrigin = googleSignInOrigin(external, server.address());
         check(googleOrigin && origin === googleOrigin,
@@ -2551,6 +2585,8 @@ export function app(path, now = Date.now, options = {}) {
     }
   }
   const jobs = setInterval(() => {
+    scheduled(() => pay.tick());
+    if (!options.manualFinance) financeConnections.tick().catch(() => console.error("Finance integration worker failed"));
     if (!options.manualLeadSources)
       leadSources.tick().catch(() => console.error("Lead integration worker failed"));
     scheduled(() => tx(() => flow.tick()));
@@ -2587,6 +2623,7 @@ export function app(path, now = Date.now, options = {}) {
   }, 3000);
   pump.unref();
   server.on("close", () => {
+    financeConnections.close();
     leadSources.close();
     clearInterval(production);
     studio.close();
@@ -2610,6 +2647,8 @@ export function app(path, now = Date.now, options = {}) {
     performanceTick: performanceAds.tick,
     conversionTick: conversion.tick,
     bridgeTick: bridge.tick,
+    financeTick: financeConnections.tick,
+    billingTick: pay.tick,
     leadSourcesTick: leadSources.tick,
     waTick: () =>
       Promise.all([...tenants.values()].map((x) => x.client.dispatch())),
@@ -2701,6 +2740,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       growth: optional(process.env.CRM_GROWTH_FILE),
       vendors: optional(process.env.CRM_VENDORS_FILE),
       integrations: optional(process.env.CRM_INTEGRATIONS_FILE),
+      partnerOrigins: process.env.CRM_PARTNER_ORIGINS?.split(",").map(value => value.trim()).filter(Boolean),
       integrationKey: process.env.CRM_INTEGRATION_KEY_FILE
         ? readFileSync(process.env.CRM_INTEGRATION_KEY_FILE) : undefined,
       social: optional(process.env.CRM_SOCIAL_FILE),
@@ -2714,7 +2754,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       signupDelivery,
       platformSignupPath: dir + "platform-signup.json",
       platformSignupConfig: mail,
-      workspaceEmailKey: process.argv[2] === "admin" ? undefined : loadWorkspaceEmailKey(dir, existsSync(mfaPath) ? readFileSync(mfaPath) : undefined),
+      workspaceEmailKey: process.argv[2] === "admin"
+        ? existsSync(dir + "workspace-email.key") ? readFileSync(dir + "workspace-email.key") : undefined
+        : loadWorkspaceEmailKey(dir, existsSync(mfaPath) ? readFileSync(mfaPath) : undefined),
       sendCode: mail ? emailSender(mail) : undefined,
       marketing: existsSync(dir + "channels.json")
         ? JSON.parse(readFileSync(dir + "channels.json", "utf8"))

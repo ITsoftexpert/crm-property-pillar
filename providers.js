@@ -36,9 +36,9 @@ export function gateways(
   if (origin && stripe && config.stripe.webhook) providers.push("stripe");
   if (origin && razor?.id && razor.key && razor.webhook)
     providers.push("razorpay");
-  async function request(path, data) {
+  async function request(path, data, method = "POST") {
     const response = await transport("https://api.razorpay.com/v1/" + path, {
-      method: "POST",
+      method,
       headers: {
         "content-type": "application/json",
         authorization:
@@ -46,7 +46,7 @@ export function gateways(
       },
       redirect: "error",
       signal: AbortSignal.timeout(12000),
-      body: JSON.stringify(data),
+      ...(data === undefined ? {} : { body: JSON.stringify(data) }),
     });
     if (!response.ok) throw Error("Razorpay request declined");
     return response.json();
@@ -294,5 +294,108 @@ export function gateways(
     }
     return null;
   }
-  return { providers, create, cancel, decode };
+  async function verify() {
+    if (stripe) {
+      const account = await stripe.accounts.retrieve();
+      check(typeof account.id === "string", "Provider identity unavailable.", 502);
+      return { account: account.id };
+    }
+    const result = await request("payments?count=1", undefined, "GET");
+    check(Array.isArray(result.items), "Provider access unavailable.", 502);
+    return { verified: true };
+  }
+  async function recover(o) {
+    const events = [];
+    if (o.provider === "stripe") {
+      if (o.plan || o.recurring) {
+        let subscription = o.subscription;
+        if (!subscription && o.remote.startsWith("cs_")) {
+          const session = await stripe.checkout.sessions.retrieve(o.remote);
+          check(session.client_reference_id === o.ref || session.metadata?.order === o.ref, "Order mismatch.", 409);
+          subscription = session.subscription;
+        }
+        if (!subscription && o.remote.startsWith("sub_")) {
+          const value = await stripe.subscriptions.retrieve(o.remote);
+          check(value.metadata?.order === o.ref, "Order mismatch.", 409); subscription = value.id;
+        }
+        check(typeof subscription === "string", "Subscription identity requires reconciliation.", 409);
+        const invoices = await stripe.invoices.list({ subscription, limit: 100 });
+        check(!invoices.has_more, "Reconcile older subscription invoices separately.", 409);
+        for (const v of invoices.data.filter(x => x.status === "paid")) {
+          const line = v.lines?.data?.[0];
+          events.push({ provider: "stripe", id: "fetch-invoice-" + v.id, kind: "renew", ref: o.ref,
+            subscription, payment: v.id, amount: v.amount_paid, currency: v.currency,
+            start: line?.period?.start, end: line?.period?.end });
+        }
+      } else {
+        const v = await stripe.checkout.sessions.retrieve(o.remote);
+        check(v.client_reference_id === o.ref || v.metadata?.order === o.ref, "Order mismatch.", 409);
+        if (v.payment_status === "paid") events.push({ provider: "stripe", id: "fetch-session-" + v.id, kind: "credit",
+          ref: o.ref, remote: v.id, payment: v.payment_intent, amount: v.amount_total, currency: v.currency });
+        else if (v.status === "expired") events.push({provider:"stripe",id:"fetch-expired-"+v.id,kind:"expired",ref:o.ref,remote:v.id});
+      }
+    } else if (o.plan || o.recurring) {
+      const subscription = o.subscription || o.remote;
+      const v = await request("subscriptions/" + encodeURIComponent(subscription), undefined, "GET");
+      check(v.id === subscription && v.notes?.order === o.ref, "Order mismatch.", 409);
+      const invoices = await request("invoices?subscription_id=" + encodeURIComponent(subscription) + "&count=100", undefined, "GET");
+      check(Array.isArray(invoices.items) && invoices.items.length < 100, "Subscription history needs finance review.", 409);
+      for (const invoice of invoices.items.filter(x => x.status === "paid" && x.payment_id)) {
+        check(invoice.subscription_id === subscription, "Subscription invoice mismatch.", 409);
+        const p = await request("payments/" + encodeURIComponent(invoice.payment_id), undefined, "GET");
+        check(p.id === invoice.payment_id && p.status === "captured", "Payment not captured.", 409);
+        events.push({ provider: "razorpay", id: "fetch-invoice-" + invoice.id, kind: "renew", ref: o.ref,
+          remote: subscription, subscription, payment: p.id, amount: p.amount, currency: p.currency,
+          start: invoice.billing_start, end: invoice.billing_end });
+      }
+      if (["halted","pending","cancelled","completed","expired"].includes(v.status))
+        events.push({provider:"razorpay",id:"fetch-subscription-"+v.id+"-"+v.status+"-"+(v.current_end||0),
+          kind:["halted","pending"].includes(v.status)?"failed":"ended",ref:o.ref,remote:subscription,subscription});
+    } else {
+      const v = await request("payment_links/" + encodeURIComponent(o.remote), undefined, "GET");
+      check(v.id === o.remote && v.reference_id === o.ref, "Order mismatch.", 409);
+      if (v.status === "paid") {
+        check(Array.isArray(v.payments) && v.payments.length === 1, "Payment link needs finance review.", 409);
+        const p = await request("payments/" + encodeURIComponent(v.payments[0].payment_id), undefined, "GET");
+        check(p.id === v.payments[0].payment_id && p.status === "captured", "Payment not captured.", 409);
+        events.push({ provider: "razorpay", id: "fetch-payment-" + p.id, kind: "credit", ref: o.ref,
+          remote: o.remote, payment: p.id, amount: p.amount, currency: p.currency });
+      }
+      else if (["expired","cancelled"].includes(v.status)) events.push({provider:"razorpay",id:"fetch-expired-"+v.id,kind:"expired",ref:o.ref,remote:v.id});
+    }
+    return events;
+  }
+  async function refund(payment, amount, ref, provider) {
+    if (provider === "stripe") {
+      const result = await stripe.refunds.create({ payment_intent: payment, amount, metadata: { pillar_ref: ref } }, { idempotencyKey: ref });
+      check(result.payment_intent === payment && result.amount === amount, "Refund needs reconciliation.", 409);
+      return { id: result.id, status: result.status, processed: result.status === "succeeded" };
+    }
+    const before = await request("payments/" + encodeURIComponent(payment), undefined, "GET");
+    check(before.id === payment && before.status === "captured" && before.amount === amount && !before.amount_refunded,
+      "Payment/refund needs reconciliation.", 409);
+    const result = await request("payments/" + encodeURIComponent(payment) + "/refund", { amount, receipt: ref.slice(0, 40) });
+    check(result.payment_id === payment && result.amount === amount, "Refund needs reconciliation.", 409);
+    return { id: result.id, status: result.status, processed: result.status === "processed" };
+  }
+  async function refundStatus(payment, amount, ref, provider, remote) {
+    let result;
+    if (provider === "stripe") {
+      if (remote) result = await stripe.refunds.retrieve(remote);
+      else {
+        const list = await stripe.refunds.list({ payment_intent: payment, limit: 100 });
+        check(!list.has_more, "Refund history requires manual review.", 409);
+        const matches = list.data.filter(r => r.metadata?.pillar_ref === ref);
+        check(matches.length === 1, "Refund not uniquely found. Check the provider dashboard.", 409); result = matches[0];
+      }
+      check(result.payment_intent === payment && result.amount === amount, "Refund identity mismatch.", 409);
+      return { id: result.id, processed: result.status === "succeeded", status: result.status };
+    }
+    const list = await request("payments/" + encodeURIComponent(payment) + "/refunds?count=100", undefined, "GET");
+    check(Array.isArray(list.items) && list.items.length < 100, "Refund history requires manual review.", 409);
+    const matches = list.items.filter(r => remote ? r.id === remote : r.receipt === ref.slice(0,40));
+    check(matches.length === 1 && matches[0].payment_id === payment && matches[0].amount === amount, "Refund not uniquely matched. Check the provider dashboard.", 409);
+    result = matches[0]; return { id: result.id, processed: result.status === "processed", status: result.status };
+  }
+  return { providers, create, cancel, decode, verify, recover, refund, refundStatus };
 }

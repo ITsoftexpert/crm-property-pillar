@@ -589,3 +589,12 @@ div[role="status"] {
 .perf28 th,.perf28 td{color:#172f42;background:#fff;border-bottom:1px solid #dce4e8;padding:10px;text-align:right;white-space:nowrap}
 .perf28 th:first-child{text-align:left}.perf28 thead th{background:#eef5f7}.perf28 caption{text-align:left;padding:10px 0}
 @media(max-width:600px){.perf28 article{padding:14px}.perf28 h2{font-size:23px}.perf28 .adgrid,.perf28 .adfields{grid-template-columns:minmax(0,1fr)}}
+
+/* Finance settings use the same light cards as other connection settings. */
+.finance3{background:transparent;color:#172f42;overflow:visible;min-width:0}
+.finance3 article,.finance3 h3,.finance3 label,.finance3 summary{color:#172f42}
+.finance3 p,.finance3 small{color:#415e72}.finance3 [role=alert]{color:#9a3815}
+.finance3 input,.finance3 select,.finance3 textarea{background:#fff;color:#172f42;width:100%;min-width:0}
+.finance3 textarea{font:inherit;border:1px solid #dce4e8;border-radius:9px;padding:12px;resize:vertical}
+.finance3 code{overflow-wrap:anywhere;font-size:13px}.finance3 .receipt37{padding:14px 0;border-top:1px solid #dce4e8}
+.finance3 :is(input,select,textarea,button,summary):focus-visible{outline:3px solid #10776b;outline-offset:3px}

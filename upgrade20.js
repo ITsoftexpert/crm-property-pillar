@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { pgSettings } from "./database.js";
 import { leadIntegrationPostgresDDL } from "./lead-integration-schema.js";
+import { financePostgresDDL } from "./finance-schema.js";
 export async function upgrade20(cfg) {
   const schema = cfg.schema || "pillar";
   if (!/^[a-z][a-z0-9_]{0,55}$/.test(schema)) throw Error("Check schema");
@@ -42,6 +43,7 @@ export async function upgrade20(cfg) {
       "CREATE TABLE IF NOT EXISTS voice_preferences(uid BIGINT PRIMARY KEY REFERENCES users,preferences TEXT NOT NULL);",
     );
     await db.query(leadIntegrationPostgresDDL);
+    await db.query(financePostgresDDL);
     await db.query("CREATE TABLE IF NOT EXISTS platform_passkeys(id TEXT PRIMARY KEY,uid BIGINT NOT NULL REFERENCES users,public_key TEXT NOT NULL,counter BIGINT NOT NULL,transports TEXT NOT NULL,created BIGINT NOT NULL)");
     await db.query("SELECT id FROM op_records LIMIT 1");
     await db.query("COMMIT");

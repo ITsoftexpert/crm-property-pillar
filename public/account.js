@@ -448,7 +448,8 @@ function billingPanel() {
           esc(o.provider) +
           " · " +
           esc(o.status) +
-          "</p>",
+          "</p>" + (["Pending","Creating","Review","Past due"].includes(o.status) ? form("paymentrecover",hidden("ref",o.ref) +
+            '<label>Provider checkout ID if creation was uncertain (optional)<input name="remote" maxlength="180"></label>',"Check payment status") : ""),
       )
       .join("") +
     b.receipts

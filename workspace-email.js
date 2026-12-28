@@ -170,5 +170,10 @@ export function workspaceEmail({ options, ops, firm, all, run, tx, now, audit })
       return state(id);
     };
   }
-  return { act, config, bindDelivery };
+  function senderSnapshot(id) {
+    const r = record(id);
+    if (!r?.sealed || !r.verified || !ready) return null;
+    return { provider: r.provider || "resend", emailFrom: r.sender, emailKey: open(id, r.sealed) };
+  }
+  return { act, config, bindDelivery, senderSnapshot };
 }

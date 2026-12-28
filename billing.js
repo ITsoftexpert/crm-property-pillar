@@ -1,5 +1,6 @@
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { gateways } from "./providers.js";
+import { financeDDL } from "./finance-schema.js";
 
 export function billing({
   packages,
@@ -21,7 +22,8 @@ export function billing({
  CREATE TABLE IF NOT EXISTS credit_log(id INTEGER PRIMARY KEY,firm INTEGER REFERENCES firms,delta INTEGER,reason TEXT,ref TEXT,at INTEGER);
  CREATE INDEX IF NOT EXISTS wallet_by_firm ON credit_log(firm,id);
  `);
-  const api =
+  db.exec(financeDDL);
+  let api =
     options.gateways || gateways(options.billing || {}, options.origin, check);
   const pack = options.billing?.pack || { amount: 19900, credits: 100 };
   if (
@@ -72,6 +74,7 @@ export function billing({
         "SELECT o.ref,o.provider,o.plan,o.credits,c.payment,c.amount,c.at,c.refunded FROM charges c JOIN orders o ON c.ref=o.ref WHERE o.firm=? ORDER BY c.at DESC LIMIT 25",
         id,
       ),
+      recovery: all("SELECT i.provider,i.eventid,i.status,i.attempts,i.error,i.created FROM billing_inbox i JOIN orders o ON o.ref=i.ref WHERE o.firm=? ORDER BY i.created DESC LIMIT 25", id),
     };
   }
   function begin(id, user, b) {
@@ -574,8 +577,59 @@ export function billing({
       chunks.push(c);
     }
     const event = api.decode(provider, Buffer.concat(chunks), req.headers);
-    if (event) tx(() => apply(event));
+    if (event) {
+      const payload = JSON.stringify(event), digest = createHash("sha256").update(payload).digest("hex");
+      tx(() => {
+        const old = one("SELECT digest,status FROM billing_inbox WHERE provider=? AND eventid=?", provider, event.id);
+        if (old && old.digest !== digest && old.status !== "Processed") {
+          check(old.status === "Review" && !one("SELECT eventid FROM billing_events WHERE provider=? AND eventid=?", provider, event.id), "Event ID reused with different data.", 409);
+          run("UPDATE billing_inbox SET payload=?,digest=?,status='Received',error=NULL,attempts=0,due=? WHERE provider=? AND eventid=?", payload,digest,now(),provider,event.id);
+        }
+        if (!old) run("INSERT INTO billing_inbox(provider,eventid,payload,digest,status,due,created,ref,binding) VALUES(?,?,?,?,'Received',?,?,?,?)",
+          provider, event.id, payload, digest, now(), now(), event.ref || null, options.billing?.connectionRevision || "startup");
+      });
+      processInbox(provider, event.id, true);
+    }
     res.end("ok");
   }
-  return { state, balance, spend, active, begin, checkout, hook };
+  function processInbox(provider, eventid, propagate = false) {
+    const row = one("SELECT * FROM billing_inbox WHERE provider=? AND eventid=?", provider, eventid);
+    if (!row || ["Processed","Closed"].includes(row.status)) return;
+    try {
+      tx(() => {
+        apply(JSON.parse(row.payload));
+        run("UPDATE billing_inbox SET status='Processed',attempts=attempts+1,error=NULL WHERE provider=? AND eventid=?", provider, eventid);
+      });
+    } catch (error) {
+      const retry = error.status === 503 && row.attempts < 4;
+      run("UPDATE billing_inbox SET status=?,attempts=attempts+1,due=?,error=? WHERE provider=? AND eventid=?",
+        retry ? "Retry" : "Review", now() + 30000 * 2 ** row.attempts,
+        error.status === 409 ? "Payment identity, amount, currency or lifecycle requires review." : "Payment processing requires reconciliation.", provider, eventid);
+      if (propagate) throw error;
+    }
+  }
+  function tick() {
+    for (const row of all("SELECT provider,eventid FROM billing_inbox WHERE status IN ('Received','Retry') AND due<=? ORDER BY due LIMIT 5", now()))
+      processInbox(row.provider, row.eventid);
+  }
+  function configure(config) {
+    const next = gateways(config, options.origin, check, options.transport || fetch);
+    options.billing = config; api = next;
+  }
+  async function recover(ref, authorize, remoteHint) {
+    const order = byRef(ref);
+    check(order && api.recover && (order.remote || (typeof remoteHint === "string" && /^[A-Za-z0-9_]{5,180}$/.test(remoteHint))), "Enter the checkout/subscription ID from the provider dashboard to reconcile uncertain creation.", 409);
+    const remote = order.remote || remoteHint;
+    const events = await api.recover({ ...order, remote, recurring: packages.find(order)?.recurring });
+    authorize();
+    tx(() => {
+      const current = byRef(ref);
+      check(current?.remote === order.remote && current.provider === order.provider, "Order changed.", 409);
+      if (!current.remote) run("UPDATE orders SET remote=?,status='Pending' WHERE ref=? AND status IN ('Review','Creating')",remote,ref);
+      for (const event of events) apply(event);
+    });
+    return { checked: true, events: events.length, status: byRef(ref).status };
+  }
+  return { state, balance, spend, active, begin, checkout, hook, tick, configure, recover,
+    provider: () => api, applyVerified: e => tx(() => apply(e)) };
 }

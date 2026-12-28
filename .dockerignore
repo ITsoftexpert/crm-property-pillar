@@ -61,6 +61,12 @@
 !lead-integrations.js
 !lead-adapters.js
 !lead-integration-schema.js
+!finance-schema.js
+!finance-http.js
+!finance-adapters.js
+!finance-integrations.js
+!payment-setup.js
+!partner-website-adapter.mjs
 !preflight32.js
 !vendor33.js
 !media.py

@@ -4,6 +4,8 @@ This is one integrated source tree. Install it once. Numbered files inside it ar
 
 ## Start and upgrade
 
+Phase 3 adds Super Admin Payment Setup and owner Finance connections. Follow [finance setup and verification](PHASE3-FINANCE.md). Existing PostgreSQL installations must stop CRM and run `npm run upgrade20` before starting this build. Workspace finance reuses the existing encrypted workspace vault; the optional `CRM_PARTNER_ORIGINS` allows platform-approved staging website origins.
+
 For Meta Lead Ads, Google Ads lead forms and Google Sheets, follow [Phase 2 lead intake](PHASE2-LEAD-INTAKE.md). Set `CRM_INTEGRATION_KEY_FILE` to a separate private 32-byte key. Existing PostgreSQL deployments must stop the CRM and run `npm run upgrade20` before using these connections; SQLite adds the four integration tables on startup.
 
 - Develop in one checkout. Keep the packaged source snapshot unchanged so you can verify it later. Use Node 24.13 or later and run `npm ci --ignore-scripts` from the source directory.

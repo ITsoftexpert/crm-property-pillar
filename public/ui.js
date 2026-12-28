@@ -401,6 +401,7 @@ function featureTab(name) {
 function content() {
   if (page === "Security") return securityPage();
   if (page === "Signup Delivery") return s.u.admin ? PlatformSignup.view(s.platformSignup) : "<article>Platform Super Admin access required.</article>";
+  if (page === "Payment Setup") return s.u.admin ? FinanceConnections.payments(s.paymentSetup) : "<article>Platform Super Admin access required.</article>";
   if (page === "My assignments") return window.agencyBoard();
   if (s.locked)
     return "<article>Workspace unavailable. Check your seat or suspension status with the owner.</article>";
@@ -435,7 +436,7 @@ function content() {
 function render() {
   VoiceDesk.stop();
   const tabs = s.u.admin
-    ? ["Companies", "Agency tasks", "Plans", "Activity", "Signup Delivery"]
+    ? ["Companies", "Agency tasks", "Plans", "Activity", "Signup Delivery", "Payment Setup"]
     : [
         "Overview",
         ...(s.owner ? ["Command Center", "Workforce", "Communication"] : []),
@@ -465,7 +466,7 @@ function render() {
   for (let i = tabs.length - 1; i >= 0; i--)
     if (!featureTab(tabs[i])) tabs.splice(i, 1);
   tabs.push("Security");
-  if (s.setup && !(s.u.admin && page === "Signup Delivery")) {
+  if (s.setup && !(s.u.admin && ["Signup Delivery","Payment Setup"].includes(page))) {
     page = "Security";
     root.innerHTML =
       '<div class="wrap"><h2>Secure your admin account</h2>' +
@@ -491,10 +492,13 @@ async function refresh() {
   s = await api("state");
   if (page === "Signup Delivery" && s.u.admin)
     s.platformSignup = await api("signupdelivery", { op: "state" });
+  if (page === "Payment Setup" && s.u.admin)
+    s.paymentSetup = await api("paymentsetup", { op: "state" });
   if (!featureTab(page)) page = "Overview";
   if (["Integrations", "Site visits"].includes(page) && s.owner && !s.locked)
     s.calendar = await api("workspacecalendar", { op: "state", workspace: s.u.firm });
   if (page === "Integrations" && s.owner && !s.locked) {
+    s.finance = await api("finance", { op: "state" });
     s.leadSources = await api("leadsources", { op: "state" });
     s.desk = await api("opsdesk", { op: "state" });
     s.bridge = await api("bridge", { op: "state" });
@@ -838,6 +842,7 @@ root.onclick = (e) => {
 };
 root.onsubmit = (e) => {
   e.preventDefault();
+  if (e.target.dataset.a === "phase3") return FinanceConnections.submit(e.target);
   if (e.target.dataset.a === "leadsources") return LeadSources.submit(e.target);
   if (e.target.dataset.platformPasskey) return PlatformPasskeys.enroll(e.target);
   if (e.target.dataset.platformSignup) return PlatformSignup.submit(e.target);
@@ -908,6 +913,7 @@ root.onchange = (e) => {
   googleEnabled = settings.google;
   logo = '<div class="logo"><i></i>' + esc(settings.product) + "</div>";
   if (location.pathname === "/integrations") page = "Integrations";
+  if (location.pathname === "/payment-setup") page = "Payment Setup";
   if (location.pathname === "/communication") page = "Communication";
   if (location.pathname === "/signup-delivery") page = "Signup Delivery";
   if (location.pathname === "/growth-hub") page = "Growth Hub";

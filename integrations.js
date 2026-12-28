@@ -136,6 +136,9 @@ export function integrationHub({
     return permits(f, "lead_aggregator");
   }
   function config(id, k) {
+    if (k === "billingmail" && options.nativeInvoiceManaged?.(id)) return null;
+    const managed = options.integrationConfig?.(id, k);
+    if (managed !== undefined) return managed;
     if (k === "calendar" && calendarSetup.managed(id)) return calendarSetup.config(id);
     const c = settings[id]?.[k];
     if (
@@ -1186,7 +1189,7 @@ export function integrationHub({
     check(current && enabled(current, d, k) === c);
     const body = JSON.stringify(payload),
       ts = String(now());
-    const r = await transport(c.url, {
+    const r = await (c.phase3 ? options.integrationRelayTransport : transport)(c.url, {
       method: "POST",
       redirect: "error",
       signal: AbortSignal.timeout(8000),
@@ -1202,6 +1205,14 @@ export function integrationHub({
       body,
     });
     check(r.ok);
+    if (c.phase3 && k === "custom") {
+      const ack = await r.json();
+      check(ack.event === event && ack.workspace === f.id && ack.status === "accepted" &&
+        typeof ack.receipt === "string" && ack.receipt.length > 0 && ack.receipt.length <= 120 &&
+        equal40(ack.proof, mac(c.secret, "relay-response\n" + f.id + "\n" + event + "\n" + ack.receipt)),
+        "Relay acknowledgement requires review.", 409);
+      return { receipt: ack.receipt };
+    }
     if (["financeops", "erasure", "conversions"].includes(k)) {
       const ack = await r.json();
       if (k === "erasure" && ack.event === event && ack.status === "pending")
@@ -1262,10 +1273,10 @@ export function integrationHub({
           tx(() => invoices(f, d));
         if (d.many("case39").length) tx(() => cases(f, d).tick());
         for (const key of destinations) {
-          if (!settings[id]?.[key] && !(key === "calendar" && calendarSetup.managed(id))) continue;
+          if (!settings[id]?.[key] && !(key === "calendar" && calendarSetup.managed(id)) && !options.integrationConfig?.(id,key)) continue;
           const c = enabled(f, d, key);
           if (!c) continue;
-          if (!options.origin && !options.transport && !c.managed) continue;
+          if (!options.origin && !options.transport && !c.managed && !c.phase3) continue;
           const binding = fingerprint(key, c);
           const jobs = new Map(d.many("bridgeJob").map((x) => [x.ref, x]));
           let pull = null,

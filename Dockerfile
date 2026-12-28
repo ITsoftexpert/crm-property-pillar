@@ -24,6 +24,7 @@ COPY platform-email-file.js ./
 COPY google-signin.js ./
 COPY public/ ./public/
 COPY lead-integrations.js lead-adapters.js lead-integration-schema.js ./
+COPY finance-schema.js finance-http.js finance-adapters.js finance-integrations.js payment-setup.js partner-website-adapter.mjs ./
 COPY test41.py ./
 ENV NODE_ENV=production CRM_CONTAINER=1 PILLAR_AI=off PORT=57120
 USER node
