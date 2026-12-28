@@ -274,6 +274,7 @@ const IntegrationDesk = (() => {
       btn("Refresh status", "nav", "Integrations", "ghost") +
       "</article>" +
       LeadSources.view(s.leadSources) +
+      FinanceConnections.view(s.finance) +
       WorkspaceEmail.view(s.workspaceEmail) +
       (typeof WorkspaceSearchConsole === "undefined" ? "" : WorkspaceSearchConsole.view(s.searchConsole)) +
       BuyerPortalSMS.view(s.buyerSMS) +

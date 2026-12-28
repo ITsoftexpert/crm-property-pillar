@@ -22,7 +22,9 @@ const NativeVendors = (() => {
         "<p>" +
           desc +
           "</p>" +
-          (!v[key]
+          (key === "zoho" && v.zohoManaged
+            ? '<p>Managed in Finance and partner connections above. Use its verified receipt reconciliation controls.</p>'
+            : !v[key]
             ? "<small>Setup required</small>"
             : !receipts.length
               ? "No receipts yet."

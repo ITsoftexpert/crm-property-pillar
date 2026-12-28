@@ -4,6 +4,8 @@ Start with [Runtime configuration and verification](RUNTIME.md).
 
 For the new Meta/Google lead intake, Google Sheets sync and connection foundation, follow [Phase 2 setup, migrations and verification](PHASE2-LEAD-INTAKE.md).
 
+For payment setup/recovery, Zoho receipt reconciliation, invoice email, property website linking and custom feeds, follow [Phase 3 finance setup and verification](PHASE3-FINANCE.md).
+
 One checkout contains the entire CRM. Keep all application modules and numbered support files together.
 
 ## Developer references
