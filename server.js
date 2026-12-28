@@ -288,6 +288,9 @@ export function app(path, now = Date.now, options = {}) {
           const u = { id: null };
           const crm = erp.workspace(id, u, false, team, f);
           if (forward) return ops.context(f, u, false, crm).intake(ext, model);
+          // A late request handled by a retired manual client cannot rebind a thread.
+          if (config.workspaceManaged && !options.workspaceWA.current(id, number, config.token)) return;
+          const previousTurn = config.workspaceManaged ? (one("SELECT MAX(id) id FROM turns WHERE firm=?", id).id || 0) : 0;
           Object.assign(b, options.workspaceWA?.inbound(id, b.phone, b.contextMessage) || {});
           const result = ai
             .workspace(f, u, false, team, crm)
@@ -300,13 +303,16 @@ export function app(path, now = Date.now, options = {}) {
             ).lead;
             comm.scope(f, u, team, crm).receiveDoc(ext, lead, b.attachment);
           }
-          if (result.id)
-            run(
-              "INSERT OR IGNORE INTO wa_contact VALUES(?,?,?)",
-              result.id,
-              b.phone,
-              number,
-            );
+          if (result.id) {
+            if (config.workspaceManaged) {
+              const previous = one("SELECT number FROM wa_contact WHERE thread=?", result.id);
+              // Only a verified inbound message to the new sender rebinds an
+              // existing conversation. Earlier queued replies are never moved.
+              if (previous && previous.number !== number)
+                run("UPDATE turns SET delivery='Suppressed' WHERE firm=? AND thread=? AND delivery='Pending' AND id<=?", id, result.id, previousTurn);
+              run("INSERT INTO wa_contact VALUES(?,?,?) ON CONFLICT(thread) DO UPDATE SET phone=excluded.phone,number=excluded.number", result.id, b.phone, number);
+            } else run("INSERT OR IGNORE INTO wa_contact VALUES(?,?,?)", result.id, b.phone, number);
+          }
           if (result.id && (b.projectContext || b.requireProjectChoice || b.projectUnavailable)) {
             const lead = one("SELECT lead FROM threads WHERE firm=? AND id=?", id, result.id)?.lead;
             const project = b.projectContext && one("SELECT name FROM items WHERE firm=? AND id=? AND kind='projects'", id, b.projectContext);
@@ -620,8 +626,40 @@ export function app(path, now = Date.now, options = {}) {
     tenants,
     makeWA,
   });
+  function canChangeWhatsAppInbox(id, before, after, revision) {
+    const current = tenants.get(id);
+    return !!(current?.config.workspaceManaged && current.config.number === before && current.config.revision === revision &&
+      numbers.get(before) === id && (!numbers.has(after) || numbers.get(after) === id) &&
+      legacy.firm !== id && !options.marketing?.[id]?.inbox && !vendor.verifying(id) &&
+      !ops.context(firm(id), { id: null }, true, null).rec("wa33", "inbox")?.active);
+  }
+  function changeWhatsAppInbox(id, before, revision, config, persist) {
+    const checkOwnership = () => check(canChangeWhatsAppInbox(id, before, config.number, revision), "Inbox ownership changed during validation. Refresh before changing sender.", 409);
+    checkOwnership();
+    const previous = tenants.get(id), oldOwner = numbers.get(before), hadNew = numbers.has(config.number), newOwner = numbers.get(config.number);
+    check(!previous.client.busy(), "This inbox is processing a request or delivery. Wait for it to finish before changing sender.", 409);
+    const replacement = { config, client: makeWA(config) };
+    try {
+      tx(() => {
+        checkOwnership();
+        check(tenants.get(id) === previous && !previous.client.busy(), "The inbox changed or is busy. Refresh and try again.", 409);
+        persist();
+        numbers.delete(before);
+        numbers.set(config.number, id);
+        tenants.set(id, replacement);
+      });
+    } catch (error) {
+      // The SQL transaction rolls back the record, queue updates and audit row.
+      // Restore the in-memory registry too, including a failed COMMIT.
+      tenants.set(id, previous);
+      numbers.set(before, oldOwner);
+      if (hadNew) numbers.set(config.number, newOwner); else numbers.delete(config.number);
+      throw error;
+    }
+  }
   options.workspaceWA = workspaceWhatsApp({ options, ops, firm, one, all, run, tx, now, check,
     normalize: value => { const digits = String(value || "").replace(/[\s()+-]/g, ""); return digits.length === 10 ? "91" + digits : digits; },
+    canChange: canChangeWhatsAppInbox, changeInbox: changeWhatsAppInbox,
     canInstall: (id, number) => (!numbers.has(number) || numbers.get(number) === id) && (!options.inboxFor(id) || options.inboxFor(id).number === number),
     install: (id, config) => { check(!numbers.has(config.number) || numbers.get(config.number) === id, "WhatsApp sender is assigned to another workspace.", 409); numbers.set(config.number, id); tenants.set(id, { config, client: makeWA(config) }); },
   });

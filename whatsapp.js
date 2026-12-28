@@ -26,7 +26,7 @@ export function whatsapp({
     secret &&
     verify;
   const graph = "https://graph.facebook.com/" + version + "/";
-  let sending = false;
+  let sending = false, activeWork = 0;
   const opt = { redirect: "error" };
   const headers = { Authorization: "Bearer " + token };
   async function fetchMedia(media, limit = 8388608) {
@@ -58,7 +58,7 @@ export function whatsapp({
     }
     return Buffer.concat(parts);
   }
-  async function webhook(req, res) {
+  async function handleWebhook(req, res) {
     check(ready, "Not configured.", 404);
     const query = new URL(req.url, "http://localhost").searchParams;
     if (req.method === "GET") {
@@ -181,10 +181,12 @@ export function whatsapp({
       }
     res.end("OK");
   }
-  async function dispatch() {
+  async function dispatchWork() {
     if (!ready) return;
     if (!current()) return;
     await dispatchTemplates?.();
+    // A normal Save can retire this client while template work awaits I/O.
+    if (!current()) return;
     if (
       !ready ||
       send !== true ||
@@ -201,7 +203,7 @@ export function whatsapp({
       );
       if (!r) return;
       const eligible =
-        allowed(firm) &&
+        current() && allowed(firm) &&
         canReply(r.phone) &&
         r.number === number &&
         r.phone === r.current &&
@@ -265,5 +267,13 @@ export function whatsapp({
       sending = false;
     }
   }
-  return { webhook, dispatch, enabled: (id) => Boolean(ready && id === firm) };
+  async function webhook(req, res) {
+    activeWork++;
+    try { return await handleWebhook(req, res); } finally { activeWork--; }
+  }
+  async function dispatch() {
+    activeWork++;
+    try { return await dispatchWork(); } finally { activeWork--; }
+  }
+  return { webhook, dispatch, busy: () => activeWork > 0, enabled: (id) => Boolean(ready && id === firm) };
 }

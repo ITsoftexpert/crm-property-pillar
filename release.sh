@@ -9,7 +9,7 @@ zip -q "$target" workspace-email.js
 zip -q "$target" workspace-gmail.js
 zip -q "$target" workspace-calendar.js
 zip -q "$target" buyer-sms.js
-zip -q "$target" workspace-whatsapp.js
+zip -q "$target" workspace-whatsapp.js workspace-whatsapp-test.js
 zip -q "$target" local-voice.js
 zip -q "$target" platform-signup.js
 zip -q "$target" platform-passkeys.js gmail-signup.js

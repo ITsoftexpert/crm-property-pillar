@@ -22,6 +22,7 @@ const WorkspaceWA = (() => {
       ${field("language", "Exact template language", x.language, "For example en_US. Both configured templates must have this approved language.")}
       <label for="ww-phones">Allowed test phones with country code<textarea id="ww-phones" name="allowedPhones" rows="4" maxlength="2000" placeholder="+91 98765 43210">${esc(x.allowedPhones)}</textarea><small>One number per line, up to 30. Buyer OTP, brochure delivery and replies from this UI-managed sender are limited to these authorized test numbers.</small></label><p class="ww-error" data-ww-error="allowedPhones" role="alert"></p>
       <button ${blocked ? "disabled" : ""}>Save WhatsApp settings</button></form>
+      ${x.canChangeSender ? `<div class="ww-actions">${actions("change-sender", "Change sender", null, blocked)}</div><p>To replace this manual sender, enter the proposed IDs and access token above, then choose Change sender. You will confirm both sender IDs. Metadata is checked without messaging; flows stay disabled and old queued messages are not transferred. Keep the old IDs and valid token privately if you may switch back.</p>` : ""}
       <label>Webhook callback URL<input readonly value="${esc(x.webhook)}"></label><p>Meta must reach this exact callback over public HTTPS for real inbound replies and delivery receipts. A laptop-only localhost URL is not reachable by Meta. Register the same verify token and subscribe to messages in your Meta app.</p>
       ${x.requiresMFA && !x.mfa ? '<p class="ww-error">Enable your authenticator in Security before changing WhatsApp settings.</p><button type="button" data-a="nav" data-v="Security">Open Security</button>' : ""}
       <div class="ww-actions">${actions("check", "Check approved templates", null, blocked || !x.revision)}${actions("state", "Refresh WhatsApp status")}</div>
@@ -37,7 +38,8 @@ const WorkspaceWA = (() => {
     const panel = form.closest("[data-ww-panel]");
     if (panel.dataset.pending === "true") return;
     const op = override || form.dataset.workspaceWa, workspace = Number(panel.dataset.workspace);
-    const data = override ? {} : Object.fromEntries(new FormData(form));
+    const switching = op === "change-sender";
+    const data = !override || switching ? Object.fromEntries(new FormData(form)) : {};
     if (op === "brochure") {
       const file = form.elements.pdf.files[0];
       if (!file || file.size > 2097152) { panel.querySelector('[data-ww-error="action"]').textContent = "Select a PDF brochure up to 2 MB."; return; }
@@ -57,12 +59,22 @@ const WorkspaceWA = (() => {
     }
     panel.querySelectorAll("[data-ww-error]").forEach(el => el.textContent = "");
     panel.querySelectorAll("[aria-invalid]").forEach(el => el.removeAttribute("aria-invalid"));
+    if (switching) {
+      if (!form.reportValidity()) return;
+      if (data.number.trim() === s.workspaceWA.number || !data.token.trim()) {
+        const field = data.number.trim() === s.workspaceWA.number ? "number" : "token";
+        panel.querySelector('[data-ww-error="' + field + '"]').textContent = field === "number" ? "Use Save WhatsApp settings for the existing sender." : "Enter the access token for the proposed sender.";
+        form.elements[field].setAttribute("aria-invalid", "true"); form.elements[field].focus(); return;
+      }
+      if (!window.confirm("Change this workspace's WhatsApp sender?\n\nCurrent Phone Number ID: " + s.workspaceWA.number + "\nProposed Phone Number ID: " + data.number.trim() + "\nProposed Messaging Account ID: " + data.waba.trim() + "\n\nAll outbound flows will be disabled. Old queued work will not be transferred; conversation and delivery history will be kept.")) return;
+      data.currentNumber = s.workspaceWA.number; data.confirm = "CHANGE";
+    }
     const controls = [...panel.querySelectorAll("button, input, textarea, select")].map(el => [el, el.disabled]);
     controls.forEach(([el]) => el.disabled = true);
     panel.dataset.pending = "true";
     panel.setAttribute("aria-busy", "true");
     const feedback = panel.querySelector("[data-ww-feedback]");
-    feedback.textContent = op === "check" ? "Checking Meta template metadata…" : "Saving WhatsApp setup…";
+    feedback.textContent = switching ? "Validating Meta access and changing sender..." : op === "check" ? "Checking Meta template metadata…" : "Saving WhatsApp setup…";
     try {
       const response = await fetch("/api/workspacewa", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...data, op, flow, workspace, revision: s.workspaceWA.revision }), signal: AbortSignal.timeout(45000) });
       const result = await response.json();
@@ -77,7 +89,7 @@ const WorkspaceWA = (() => {
       panel.querySelectorAll('input[type="password"]').forEach(el => el.value = "");
       s.workspaceWA = result;
       await refresh();
-      msg(op === "save" ? "Saved. No message sent; check templates before enabling." : op === "check" ? result.message : "WhatsApp setup updated.");
+      msg(switching ? "Sender changed. Flows are disabled; check templates before enabling." : op === "save" ? "Saved. No message sent; check templates before enabling." : op === "check" ? result.message : "WhatsApp setup updated.");
     } catch {
       if (panel.isConnected) feedback.textContent = "The result could not be confirmed. Refresh status before repeating the action.";
     } finally {

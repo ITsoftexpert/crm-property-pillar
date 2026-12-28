@@ -173,6 +173,9 @@ export function performanceEngine({
         synced: s.synced,
         fresh:
           !l.error && s.until === date(now()) && now() - s.synced < 1800000,
+        demo: c.demo === true && l.demo === true && s.demo === true,
+        daily: c.demo === true && l.demo === true && s.demo === true ? s.daily : undefined,
+        views: s.views,
         spend: s.spend,
         clicks: s.clicks,
         leads,

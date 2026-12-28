@@ -4,7 +4,7 @@ import { workspaceSecretStore } from "./workspace-email.js";
 import { whatsappTemplate } from "./channels.js";
 import { permits } from "./monetization.js";
 
-export function workspaceWhatsApp({ options, ops, firm, one, all, run, tx, now, check, install, canInstall, normalize }) {
+export function workspaceWhatsApp({ options, ops, firm, one, all, run, tx, now, check, install, canInstall, canChange, changeInbox, normalize }) {
   const vault = workspaceSecretStore(options.workspaceEmailKey || options.mfaKey, "pillar-workspace-whatsapp");
   const d = id => ops.context(firm(id), { id: null }, true, null);
   const record = id => d(id).rec("workspaceWA", "meta");
@@ -34,15 +34,17 @@ export function workspaceWhatsApp({ options, ops, firm, one, all, run, tx, now, 
     const r = record(id);
     return !!(config(id) && r.enabled?.[flow] && r.allowed?.length && (flow === "ai" ? r.senderChecked && permits(firm(id), "whatsapp_ai") && firm(id).plan !== "Free" : r.checked?.[flow]));
   };
+  const otpSending = new Map();
+  const inboxConfig = (id, r, c) => ({ ...c, workspaceManaged: true, send: !!r.enabled?.ai,
+    guard: phone => ready(id, "ai") && record(id)?.revision === r.revision && r.allowed.includes(phone) });
   function bind(id) {
     const c = config(id), r = record(id);
     if (!c) return;
-    install(id, { ...c, send: !!r.enabled?.ai,
-      guard: phone => ready(id, "ai") && record(id)?.revision === r.revision && r.allowed.includes(phone) });
+    install(id, inboxConfig(id, r, c));
   }
   function state(id, origin) {
     const r = record(id), inherited = options.inboxFor?.(id), c = secrets(id, r);
-    return { ready: vault.ready, revision: r?.revision || null, number: r?.number || inherited?.number || "", version: r?.version || inherited?.version || "",
+    return { canChangeSender: !!(r && canChange(id, r.number, r.number, r.revision)), ready: vault.ready, revision: r?.revision || null, number: r?.number || inherited?.number || "", version: r?.version || inherited?.version || "",
       waba: r?.waba || "", otpTemplate: r?.otpTemplate || "", brochureTemplate: r?.brochureTemplate || "", language: r?.language || "en_US", senderChecked: !!r?.senderChecked, displayPhone: r?.displayPhone || "",
       hasToken: !!c.token, hasSecret: !!c.secret, hasVerify: !!c.verify,
       allowedPhones: (r?.allowed || []).map(p => "+" + p).join("\n"), checked: r?.checked || {},
@@ -60,7 +62,8 @@ export function workspaceWhatsApp({ options, ops, firm, one, all, run, tx, now, 
     const r = record(id);
     if (b.revision !== (r?.revision || null)) fail("Settings changed. Refresh WhatsApp setup before continuing.", "action", 409);
     const finish = () => state(id, origin);
-    if (b.op === "save") {
+    if (b.op === "save" || b.op === "change-sender") {
+      const switching = b.op === "change-sender";
       const str = name => typeof b[name] === "string" ? b[name].trim() : "";
       const number = str("number"), waba = str("waba"), version = str("version"), language = str("language");
       if (!/^\d{5,30}$/.test(number)) fail("Enter the Meta Phone Number ID, rather than the public phone number.", "number");
@@ -69,6 +72,12 @@ export function workspaceWhatsApp({ options, ops, firm, one, all, run, tx, now, 
       if (!/^[a-z]{2,3}(?:_[A-Z]{2})?$/.test(language)) fail("Use the exact approved template language, for example en_US.", "language");
       for (const field of ["otpTemplate", "brochureTemplate"]) if (str(field) && !/^[a-z0-9_]{1,100}$/.test(str(field))) fail("Use the exact Meta template name.", field);
       if (str("otpTemplate") && str("otpTemplate") === str("brochureTemplate")) fail("OTP and Brochure + Maps must use separate templates.", "brochureTemplate");
+      if (switching) {
+        check(r && b.confirm === "CHANGE" && b.currentNumber === r.number, "Confirm the current and proposed sender before changing it.", 409);
+        if (number === r.number) fail("Use Save WhatsApp settings to edit the existing sender.", "number");
+        if (!str("token")) fail("Enter the access token authorized for the proposed sender.", "token");
+        check(canChange(id, r.number, number, r.revision), "The current manual inbox or proposed sender is assigned elsewhere. Refresh and check the connection before changing it.", 409);
+      }
       const old = secrets(id, r), credentials = {};
       for (const field of ["token", "secret", "verify"]) {
         credentials[field] = str(field) || old[field];
@@ -81,6 +90,45 @@ export function workspaceWhatsApp({ options, ops, firm, one, all, run, tx, now, 
         check(rows.length > 0 && rows.length <= 30);
         phones = [...new Set(rows.map(p => { check(p.length <= 40); const v = normalize(p); check(/^[1-9]\d{7,14}$/.test(v)); return v; }))];
       } catch { fail("Enter 1–30 authorized test phones with country code, one per line.", "allowedPhones"); }
+      if (switching) return async () => {
+        authorize();
+        const metadata = async (url, field) => {
+          try {
+            const response = await (options.transport || fetch)(url, { headers: { Authorization: "Bearer " + credentials.token }, redirect: "error", signal: AbortSignal.timeout(10000) });
+            if (!response.ok) fail("Meta could not read the proposed Messaging Account metadata. Check the token's account access and business/template-read permissions.", field);
+            const value = await response.json();
+            if (!Array.isArray(value.data)) fail("Meta metadata could not be verified. The existing sender has been kept.", field);
+            return value.data;
+          } catch (error) {
+            if (error.workspaceWAField) throw error;
+            fail("Meta validation could not complete. The existing sender has been kept; retry after checking access.", "action", 503);
+          }
+        };
+        const base = "https://graph.facebook.com/" + version + "/" + waba;
+        const numbers = await metadata(base + "/phone_numbers?fields=id,display_phone_number&limit=100", "waba");
+        const sender = numbers.find(value => value?.id === number);
+        if (!sender) fail("The proposed Phone Number ID was not found under this Messaging Account. Check both IDs and token access.", "number");
+        // Reading templates verifies permission, not approval of any template.
+        await metadata(base + "/message_templates?fields=name,language,status,category,components&limit=1", "token");
+        authorize();
+        const next = { number, waba, version, language, otpTemplate: str("otpTemplate"), brochureTemplate: str("brochureTemplate"), allowed: phones,
+          sealed: vault.seal(id, JSON.stringify(credentials)), actor: u.id, revision: randomUUID(), otpEpoch: randomUUID(), checked: {},
+          senderChecked: true, displayPhone: typeof sender.display_phone_number === "string" ? sender.display_phone_number.slice(0, 40) : "",
+          enabled: { otp: false, brochure: false, ai: false }, message: "Sender changed. Outbound flows are disabled; check templates before enabling. Old queued work was not transferred." };
+        changeInbox(id, r.number, r.revision, inboxConfig(id, next, { ...credentials, firm: id, number, version, revision: next.revision }), () => {
+          const current = record(id);
+          check(allowedOwner(id, u.id) && current?.revision === r.revision && current.number === r.number, "Settings or owner changed during validation. Refresh before trying again.", 409);
+          check(!(otpSending.get(id) > 0), "A buyer code is still being sent. Wait for it to finish before changing sender.", 409);
+          check(!one("SELECT r.id FROM turns r JOIN threads t ON t.id=r.thread AND t.firm=r.firm WHERE r.firm=? AND t.channel='WhatsApp' AND r.delivery='Sending' LIMIT 1", id) &&
+            !d(id).many("waBrochure").some(job => job.number === r.number && job.status === "Sending"), "An old-sender delivery is in progress. Wait or reconcile its outcome before changing sender.", 409);
+          run("UPDATE turns SET delivery='Suppressed' WHERE firm=? AND delivery='Pending' AND thread IN (SELECT t.id FROM threads t JOIN wa_contact c ON c.thread=t.id WHERE t.firm=? AND t.channel='WhatsApp' AND c.number=?)", id, id, r.number);
+          for (const job of d(id).many("waBrochure").filter(job => job.number === r.number && job.status === "Queued"))
+            d(id).update("waBrochure", job, { status: "Skipped", reason: "Sender changed before dispatch; not transferred to the new sender.", updated: now() });
+          save(id, next);
+          d(id).note(null, "Changed workspace WhatsApp sender; outbound flows paused and template checks cleared");
+        });
+        return finish();
+      };
       check(canInstall(id, number), "This workspace or phone sender is already assigned to another active inbox. Keep its existing sender or unlink that connection first.", 409);
       save(id, { number, waba, version, language, otpTemplate: str("otpTemplate"), brochureTemplate: str("brochureTemplate"), allowed: phones,
         sealed: vault.seal(id, JSON.stringify(credentials)), actor: u.id, revision: randomUUID(), otpEpoch: randomUUID(), checked: {}, enabled: { otp: false, brochure: false, ai: false }, message: "Saved without sending. Check templates, then enable the required flows." });
@@ -158,8 +206,11 @@ export function workspaceWhatsApp({ options, ops, firm, one, all, run, tx, now, 
   const validOTP = (id, phone, revision) => ready(id, "otp") && record(id).revision + ":" + record(id).otpEpoch === revision && record(id).allowed.includes(phone);
   async function sendOTP(id, phone, code, revision) {
     const r = record(id), parameters = [{ type: "text", text: code }];
-    return whatsappTemplate(options.transport || fetch, config(id), { phone, template: r.otpTemplate, language: r.language,
-      components: [{ type: "body", parameters }, { type: "button", sub_type: "url", index: "0", parameters }], canSend: () => validOTP(id, phone, revision) });
+    otpSending.set(id, (otpSending.get(id) || 0) + 1);
+    try {
+      return await whatsappTemplate(options.transport || fetch, config(id), { phone, template: r.otpTemplate, language: r.language,
+        components: [{ type: "body", parameters }, { type: "button", sub_type: "url", index: "0", parameters }], canSend: () => validOTP(id, phone, revision) });
+    } finally { const count = otpSending.get(id) - 1; if (count) otpSending.set(id, count); else otpSending.delete(id); }
   }
   function asset(id, site) {
     const uploaded = d(id).rec("waBrochureAsset", site.project);

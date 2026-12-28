@@ -159,14 +159,21 @@ const PerformanceAds = (() => {
       "</article>"
     );
   }
+  function dailyReport(x) {
+    if (!x.demo || !Array.isArray(x.daily)) return "";
+    return '<details class="demo-days"><summary>View seven days of demo data</summary><div class="perf-table"><table><caption>Demo data - synthetic Meta ad performance in INR</caption><thead><tr><th scope="col">Date (IST)</th><th scope="col">Impressions</th><th scope="col">Clicks</th><th scope="col">Spend (INR)</th></tr></thead><tbody>' +
+      x.daily.map(day => '<tr><th scope="row">' + esc(day.date) + '</th><td>' + esc(fmt(day.views)) + '</td><td>' + esc(fmt(day.clicks)) + '</td><td>' + esc(inr(day.spend)) + '</td></tr>').join("") +
+      '</tbody></table></div></details>';
+  }
   function view() {
     const d = s.performance;
     if (!d) return "";
     return (
-      '<section class="perf28"><article><small>PERFORMANCE MARKETING / INDIA</small><h2>Campaign manager</h2><p>New campaigns start paused. Review them in Ads Manager or Google Ads before activation. Optional reductions are limited to 10% per 24 hours and stop at your floor. No automatic increases.</p>' +
+      '<section class="perf28"><article><small>PERFORMANCE MARKETING / INDIA</small><h2>Performance Ads</h2>' +
+      (d.rows.some(x => x.demo) ? '<p class="demo-data"><strong>Demo data</strong> - Synthetic Meta ad metrics in an isolated demo workspace. No live ad account is connected.</p>' : '') + '<p>New campaigns start paused. Review them in Ads Manager or Google Ads before activation. Optional reductions are limited to 10% per 24 hours and stop at your floor. No automatic increases.</p>' +
       btn("Refresh", "nav", "Performance Ads", "ghost") +
       btn("Live channels", "nav", "Live channels", "ghost") +
-      "<p>" +
+      '<p class="perf-summary" aria-live="polite">' +
       esc(d.summary) +
       '</p></article><div class="adgrid">' +
       d.rows
@@ -176,11 +183,13 @@ const PerformanceAds = (() => {
             x.network +
             " · " +
             (!x.fresh ? "STALE" : x.matched ? "SYNCED" : "NO ACTIVITY") +
+            (x.demo ? " · Demo data" : "") +
             "</small><h3>" +
             esc(x.name) +
             "</h3><h2>" +
             (x.cashROAS == null ? "—" : x.cashROAS + "×") +
             " cash ROAS</h2><p>" +
+            (x.views == null ? "" : fmt(x.views) + " impressions · ") +
             inr(x.spend) +
             " spend · " +
             x.clicks +
@@ -202,7 +211,7 @@ const PerformanceAds = (() => {
                 timeZone: "Asia/Kolkata",
               }),
             ) +
-            " IST</p></article>",
+            " IST</p>" + dailyReport(x) + "</article>",
         )
         .join("") +
       "</div>" +

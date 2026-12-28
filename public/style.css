@@ -574,3 +574,18 @@ div[role="status"] {
 .signup-delivery .sd-verification>summary{font-weight:600;cursor:pointer;color:#11665e}.signup-delivery .sd-verification>p{max-width:760px}
 .signup-delivery :is(input,select,button,a,summary):focus-visible{outline:3px solid #10776b;outline-offset:3px}.signup-delivery [hidden]{display:none!important}
 @media(max-width:680px){.signup-delivery .sd-card{padding:18px}.signup-delivery .sd-columns{grid-template-columns:minmax(0,1fr);gap:16px}.signup-delivery .sd-save-action,.signup-delivery .sd-test-action{align-items:stretch;flex-direction:column}.signup-delivery .sd-save-action button,.signup-delivery .sd-test-action button{width:100%}.signup-delivery .sd-test-action small{min-width:0}}
+
+/* Performance Ads uses light cards; override the generic dark section text. */
+.perf28{background:transparent;color:#172f42;overflow:visible;display:grid;gap:18px;min-width:0}
+.perf28 article{background:#fff;color:#172f42;border:1px solid #dce4e8;border-radius:14px;padding:20px;min-width:0}
+.perf28 h2,.perf28 h3,.perf28 label,.perf28 legend,.perf28 strong,.perf28 summary{color:#172f42}
+.perf28 p,.perf28 caption{color:#445d6c}.perf28 small{color:#27685f;letter-spacing:.06em}
+.perf28 label{display:flex;flex-direction:column;gap:6px;font-weight:600}.perf28 label.check{flex-direction:row;align-items:center}
+.perf28 input,.perf28 select{background:#fff;color:#172f42;border-color:#8ca2af;width:100%}.perf28 input[type=checkbox]{width:auto}
+.perf28 fieldset{color:#172f42;background:#f7fafb}.perf28 .perf-summary{color:#244353;background:#eef5f7;border-radius:10px;padding:14px;line-height:1.8}
+.perf28 .demo-data{color:#214e45;background:#e7f5ee;border:1px solid #9bcbbb;border-radius:10px;padding:12px}
+.perf28 :is(input,select,button,summary):focus-visible{outline:3px solid #0b7568;outline-offset:3px}
+.perf28 .perf-table{overflow-x:auto;max-width:100%}.perf28 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.perf28 th,.perf28 td{color:#172f42;background:#fff;border-bottom:1px solid #dce4e8;padding:10px;text-align:right;white-space:nowrap}
+.perf28 th:first-child{text-align:left}.perf28 thead th{background:#eef5f7}.perf28 caption{text-align:left;padding:10px 0}
+@media(max-width:600px){.perf28 article{padding:14px}.perf28 h2{font-size:23px}.perf28 .adgrid,.perf28 .adfields{grid-template-columns:minmax(0,1fr)}}
