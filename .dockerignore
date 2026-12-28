@@ -94,6 +94,7 @@
 !platform-email-file.js
 !workspace-gmail.js
 !workspace-calendar.js
+!workspace-search-console.js
 !buyer-sms.js
 !workspace-whatsapp.js
 !local-voice.js

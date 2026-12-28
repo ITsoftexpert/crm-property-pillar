@@ -497,7 +497,14 @@ async function refresh() {
   if (!featureTab(page)) page = "Overview";
   if (["Integrations", "Site visits"].includes(page) && s.owner && !s.locked)
     s.calendar = await api("workspacecalendar", { op: "state", workspace: s.u.firm });
+  if (settings.workspaceSearchConsole && ["Integrations", "Growth Hub"].includes(page) && s.owner && !s.locked) {
+    const workspace = s.u.firm;
+    const searchConsole = await api("workspacesearchconsole", { op: "state", workspace });
+    if (s?.u?.firm !== workspace) return;
+    s.searchConsole = searchConsole; s.searchConsoleWorkspace = workspace;
+  } else { s.searchConsole = null; s.searchConsoleWorkspace = null; }
   if (page === "Integrations" && s.owner && !s.locked) {
+
     s.finance = await api("finance", { op: "state" });
     s.leadSources = await api("leadsources", { op: "state" });
     s.desk = await api("opsdesk", { op: "state" });
@@ -598,10 +605,23 @@ async function act(a, v, d = {}) {
         ")";
       return refresh();
     }
+    if (["switch", "logout"].includes(a) && typeof WorkspaceSearchConsole !== "undefined") {
+      WorkspaceSearchConsole.reset();
+      s.searchConsole = null; s.searchConsoleWorkspace = null;
+      const panel = root.querySelector("[data-gsc-panel]");
+      if (panel) panel.textContent = a === "switch" ? "Loading the selected workspace…" : "Signing out…";
+    }
+    if (a === "growthsection") {
+      page = "Growth Hub";
+      history.replaceState(null, "", v === "SEO" ? "/growth-hub#seo" : "/growth-hub");
+      return await refresh();
+    }
     if (a === "nav") {
       page = v;
-      if (v === "Signup Delivery") history.replaceState(null, "", "/signup-delivery");
-      else if (location.pathname === "/signup-delivery") history.replaceState(null, "", "/");
+      if (v === "Growth Hub") history.replaceState(null, "", "/growth-hub");
+      else if (v === "Integrations") history.replaceState(null, "", "/integrations");
+      else if (v === "Signup Delivery") history.replaceState(null, "", "/signup-delivery");
+      else if (["/signup-delivery", "/growth-hub", "/integrations"].includes(location.pathname)) history.replaceState(null, "", "/");
       invite = "";
       return await refresh();
     }
@@ -768,7 +788,7 @@ async function act(a, v, d = {}) {
     }
     if (a === "logout") return auth("login");
     invite = result.invite || "";
-    if (["switch", "join"].includes(a)) page = "Overview";
+    if (["switch", "join"].includes(a) && !(a === "switch" && page === "Growth Hub" && location.hash === "#seo")) page = "Overview";
     await refresh();
     if (a === "signup" || (a === "googlelogin" && d.company))
       window.PillarHelp?.welcome();
@@ -795,6 +815,8 @@ root.onclick = (e) => {
   if (waButton) return WorkspaceWA.click(waButton);
   const buyerSMSButton = e.target.closest("[data-buyer-sms-action]");
   if (buyerSMSButton) return BuyerPortalSMS.click(buyerSMSButton);
+  const searchConsoleButton = e.target.closest("[data-gsc-action]");
+  if (searchConsoleButton) return WorkspaceSearchConsole.click(searchConsoleButton);
   const calendarButton = e.target.closest("[data-calendar-action]");
   if (calendarButton) return WorkspaceCalendar.click(calendarButton);
   const signupSetup = e.target.closest("[data-platform-setup]");
@@ -847,6 +869,7 @@ root.onsubmit = (e) => {
   if (e.target.dataset.platformPasskey) return PlatformPasskeys.enroll(e.target);
   if (e.target.dataset.platformSignup) return PlatformSignup.submit(e.target);
   if (e.target.dataset.workspaceEmail) return WorkspaceEmail.submit(e.target);
+  if (e.target.dataset.workspaceSearchConsole) return WorkspaceSearchConsole.submit(e.target);
   if (e.target.dataset.workspaceCalendar) return WorkspaceCalendar.submit(e.target);
   if (e.target.dataset.buyerSms) return BuyerPortalSMS.submit(e.target);
   if (e.target.dataset.workspaceWa) return WorkspaceWA.submit(e.target);
@@ -875,6 +898,7 @@ root.onsubmit = (e) => {
   act(e.target.dataset.a, null, Object.fromEntries(new FormData(e.target)));
 };
 root.addEventListener("input", (e) => {
+  if (typeof WorkspaceSearchConsole !== "undefined") WorkspaceSearchConsole.captureDraft(e.target);
   if (["query29", "kind29"].includes(e.target.id)) return Conversion.filter();
   if (e.target.id === "vaultfilter")
     for (const x of e.target.parentElement.querySelectorAll(".oprow"))
@@ -906,10 +930,20 @@ root.onchange = (e) => {
 };
 (async () => {
   const route = location.hash;
-  if (["#calendar-connected", "#calendar-error", "#buyer-portal-sms", "#workspace-whatsapp", "#local-twilio-voice"].includes(route)) page = "Integrations";
-  if (route && location.pathname !== "/social")
+  if (["#google-search-console", "#search-console-error", "#calendar-connected", "#calendar-error", "#buyer-portal-sms", "#workspace-whatsapp", "#local-twilio-voice"].includes(route)) page = "Integrations";
+  if (route === "#seo" && location.pathname === "/growth-hub") page = "Growth Hub";
+  if (route && location.pathname !== "/social" && !(route === "#seo" && location.pathname === "/growth-hub"))
     history.replaceState(null, "", "/");
   settings = await api("features");
+  if (settings.workspaceSearchConsole && typeof WorkspaceSearchConsole === "undefined") {
+    await new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "/workspace-search-console.js";
+      script.onload = resolve;
+      script.onerror = () => reject(Error("Search Console screen could not load. Reload the page."));
+      document.head.append(script);
+    });
+  }
   googleEnabled = settings.google;
   logo = '<div class="logo"><i></i>' + esc(settings.product) + "</div>";
   if (location.pathname === "/integrations") page = "Integrations";
@@ -935,6 +969,10 @@ root.onchange = (e) => {
   if (route === "#google") await afterGoogle();
   if (route === "#google-error")
     msg("Google sign-in expired or was cancelled.");
+  if (["#google-search-console", "#search-console-error"].includes(route)) {
+    document.querySelector("#google-search-console")?.scrollIntoView({ block: "start" });
+    msg(route === "#search-console-error" ? "Search Console authorization failed or expired. Review the setup card and connect again." : "Search Console: select an authorized property, check connection and sync your dates.");
+  }
   if (route === "#calendar-connected") {
     msg("Google access saved. Check connection, then Enable sync.");
     document.getElementById("google-calendar")?.scrollIntoView({ block: "start" });

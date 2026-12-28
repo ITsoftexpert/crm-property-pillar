@@ -662,6 +662,15 @@ const GrowthHub = (() => {
     );
   }
   function view() {
+    if (guest) return campaignView();
+    const seo = location.hash === "#seo";
+    const tabs = '<div class="growth-sections" role="tablist" aria-label="Growth Hub views">' +
+      '<button type="button" role="tab" id="growth-campaigns-tab" aria-controls="growth-section" aria-selected="' + !seo + '" data-a="growthsection" data-v="Campaigns">Campaigns</button>' +
+      '<button type="button" role="tab" id="growth-seo-tab" aria-controls="growth-section" aria-selected="' + seo + '" data-a="growthsection" data-v="SEO">SEO</button></div>';
+    const body = seo ? typeof WorkspaceSearchConsole === "undefined" ? '<article>Search Console reporting is unavailable. Open Integrations to check setup.</article>' : WorkspaceSearchConsole.reportView(s.searchConsole) : campaignView();
+    return '<div class="growth-workspace"><h2>Growth Hub</h2>' + tabs + '<div id="growth-section" role="tabpanel" aria-labelledby="' + (seo ? 'growth-seo-tab' : 'growth-campaigns-tab') + '">' + body + '</div></div>';
+  }
+  function campaignView() {
     if (!guest) {
       if (workspace !== s.f.id) {
         workspace = s.f.id;

@@ -20,7 +20,7 @@ const IntegrationDesk = (() => {
     exotel: "Exotel",
     myoperator: "MyOperator",
     knowlarity: "Knowlarity",
-    searchconsole: "Search Console",
+    searchconsole: "Search Console (legacy signed relay)",
     businessprofile: "Business Profile",
     settlements: "Settlement reconciliation",
     taxack: "Tax acknowledgements",
@@ -276,6 +276,7 @@ const IntegrationDesk = (() => {
       LeadSources.view(s.leadSources) +
       FinanceConnections.view(s.finance) +
       WorkspaceEmail.view(s.workspaceEmail) +
+      (typeof WorkspaceSearchConsole === "undefined" ? "" : WorkspaceSearchConsole.view(s.searchConsole)) +
       BuyerPortalSMS.view(s.buyerSMS) +
       WorkspaceWA.view(s.workspaceWA) +
       LocalVoiceSetup.view(s.localVoice) +

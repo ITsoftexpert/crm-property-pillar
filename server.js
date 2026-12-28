@@ -46,6 +46,7 @@ import { workforce } from "./workforce.js";
 import { insights, routeQuestion } from "./insights.js";
 import { workflows } from "./workflows.js";
 import { workspaceEmail, loadWorkspaceEmailKey } from "./workspace-email.js";
+import { workspaceSearchConsole } from "./workspace-search-console.js";
 import { workspaceWhatsApp } from "./workspace-whatsapp.js";
 import { platformSignupSettings } from "./platform-signup.js";
 import { platformPasskeys } from "./platform-passkeys.js";
@@ -101,6 +102,7 @@ export function app(path, now = Date.now, options = {}) {
     throw Error("Check CRM_PRODUCT_NAME");
   const moduleRates = pricingPolicy(options.billing?.modulePricing);
   const features = {
+    workspaceSearchConsole: true,
     moduleRates,
     product,
     trialDays,
@@ -680,6 +682,7 @@ export function app(path, now = Date.now, options = {}) {
     audit,
     deliverable,
   });
+  const searchConsole = workspaceSearchConsole({ options, ops, firm, one, now, tx, check });
   const paymentsSetup = paymentSetup({ options, one, all, run, tx, now, audit, check, pay });
   const financeConnections = financeIntegrations({ options, one, all, run, tx, now, firm, ops, pay, bridge, flow,
     workspaceMail, check, audit, deliverable });
@@ -1560,6 +1563,15 @@ export function app(path, now = Date.now, options = {}) {
           "Enable the authenticator in Security first.", 403);
         return workspaceMail.act(id, u, b, () => api("workspaceemail", key, { workspace: id, op: "authorize" }));
       }
+      if (action === "workspacesearchconsole") {
+        check(owner && b.workspace === id, "Only the current workspace owner can manage Search Console.", 403);
+        check(!options.requireAdminMFA || u.security.mfa || b.op === "state", "Enable the authenticator in Security first.", 403);
+        const trustedOrigin = googleSignInOrigin(external, server.address());
+        if (b.op === "connect") check(model.origin === trustedOrigin, "Open " + trustedOrigin + "/integrations to connect Search Console.", 400);
+        const result = searchConsole.act(id, u, b, h, trustedOrigin);
+        const present = value => ({ ...value, requiresMFA: !!options.requireAdminMFA, mfa: !!u.security.mfa });
+        return typeof result === "function" ? async () => present(await result()) : present(result);
+      }
       if (action === "workspacecalendar") {
         check(owner && b.workspace === id, "Only the current workspace owner can manage Google Calendar.", 403);
         check(!options.requireAdminMFA || u.security.mfa || b.op === "state", "Enable the authenticator in Security first.", 403);
@@ -1941,6 +1953,7 @@ export function app(path, now = Date.now, options = {}) {
     "/lead-integrations.js": ["lead-integrations.js", "text/javascript"],
     "/workspace-email.js": ["workspace-email.js", "text/javascript"],
     "/workspace-calendar.js": ["workspace-calendar.js", "text/javascript"],
+    "/workspace-search-console.js": ["workspace-search-console.js", "text/javascript"],
     "/buyer-sms.js": ["buyer-sms.js", "text/javascript"],
     "/workspace-whatsapp.js": ["workspace-whatsapp.js", "text/javascript"],
     "/local-voice.js": ["local-voice.js", "text/javascript"],
@@ -1998,6 +2011,18 @@ export function app(path, now = Date.now, options = {}) {
             "; Path=/; HttpOnly; SameSite=Lax; Max-Age=300" +
             secure,
         );
+      if (path === "/oauth/search-console") {
+        const trustedOrigin = googleSignInOrigin(external, server.address());
+        check(req.method === "GET" && trustedOrigin && req.headers.host === new URL(trustedOrigin).host);
+        let result = "search-console-error";
+        try {
+          await searchConsole.callback(readCookie("pillar_search_console"), new URL(req.url, trustedOrigin).searchParams, trustedOrigin);
+          result = "google-search-console";
+        } catch {}
+        res.writeHead(303, { Location: "/integrations#" + result,
+          "Set-Cookie": "pillar_search_console=; Path=/oauth/search-console; HttpOnly; SameSite=Lax; Max-Age=0" + secure });
+        return res.end();
+      }
       if (path === "/oauth/calendar") {
         check(req.method === "GET" && req.headers.host === host);
         let result = "calendar-error";
@@ -2246,9 +2271,13 @@ export function app(path, now = Date.now, options = {}) {
           "Set-Cookie",
           "sid=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0" + secure,
         );
-      if (["vendor", "workspaceemail", "workspacecalendar", "buyerportalsms", "workspacewa", "localvoice", "passkey", "signupdelivery", "paymentsetup", "finance", "paymentrecover"].includes(action)) {
+      if (["vendor", "workspaceemail", "workspacecalendar", "workspacesearchconsole", "buyerportalsms", "workspacewa", "localvoice", "passkey", "signupdelivery", "paymentsetup", "finance", "paymentrecover"].includes(action)) {
         const result = api(action, key, b, { origin, local: !external && ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress) });
         const value = typeof result === "function" ? await result() : result;
+        if (action === "workspacesearchconsole" && value.oauthCookie) {
+          res.setHeader("Set-Cookie", "pillar_search_console=" + value.oauthCookie + "; Path=/oauth/search-console; HttpOnly; SameSite=Lax; Max-Age=300" + secure);
+          delete value.oauthCookie;
+        }
         if (action === "workspacecalendar" && value.oauthCookie) {
           res.setHeader("Set-Cookie", "pillar_calendar=" + value.oauthCookie + "; Path=/oauth/calendar; HttpOnly; SameSite=Lax; Max-Age=300" + secure);
           delete value.oauthCookie;
@@ -2525,6 +2554,7 @@ export function app(path, now = Date.now, options = {}) {
           error: e.status ? e.message : "Unable to complete request.",
           ...(req.url === "/api/workspaceemail" && ["sender", "apiKey", "appPassword", "testInbox", "action"].includes(e.emailField) ? { field: e.emailField } : {}),
           ...(req.url === "/api/portal" && ["name", "phone", "budget"].includes(e.enquiryField) ? { field: e.enquiryField } : {}),
+          ...(req.url === "/api/workspacesearchconsole" && ["clientId", "clientSecret", "property", "startDate", "endDate", "action"].includes(e.searchConsoleField) ? { field: e.searchConsoleField } : {}),
           ...(req.url === "/api/workspacecalendar" && ["clientId", "clientSecret", "calendarId", "action"].includes(e.calendarField) ? { field: e.calendarField } : {}),
           ...(req.url === "/api/buyerportalsms" && ["accountSid", "authToken", "sender", "allowedPhones", "action"].includes(e.buyerSMSField) ? { field: e.buyerSMSField } : {}),
           ...(req.url === "/api/workspacewa" && ["number", "waba", "version", "language", "otpTemplate", "brochureTemplate", "token", "secret", "verify", "allowedPhones", "action"].includes(e.workspaceWAField) ? { field: e.workspaceWAField } : {}),

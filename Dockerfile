@@ -15,6 +15,7 @@ COPY feeds40.mjs proof40.js analytics39.js privacy39.js vendor39.mjs retention39
 COPY workspace-email.js ./
 COPY workspace-gmail.js ./
 COPY workspace-calendar.js ./
+COPY workspace-search-console.js ./
 COPY buyer-sms.js ./
 COPY workspace-whatsapp.js ./
 COPY local-voice.js ./
