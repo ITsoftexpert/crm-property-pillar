@@ -11,7 +11,7 @@
     "sandbox": "node --test phase19-test.js phase23-test.js phase33-test.js phase34-test.js",
     "preflight": "node preflight32.js",
     "start": "node server.js",
-    "test": "node --test test.js crew-test.js phase18-test.js phase19-test.js phase20-test.js phase21-test.js phase22-test.js phase23-test.js phase27-test.js phase30-test.js phase32-test.js phase33-test.js phase34-test.js phase36-test.js phase38-test.js phase39-test.js phase40-test.js phase41-test.js lead-integrations-test.js google-signin-test.js workspace-whatsapp-test.js",
+    "test": "node --test test.js crew-test.js phase18-test.js phase19-test.js phase20-test.js phase21-test.js phase22-test.js phase23-test.js phase27-test.js phase30-test.js phase32-test.js phase33-test.js phase34-test.js phase36-test.js phase38-test.js phase39-test.js phase40-test.js phase41-test.js lead-integrations-test.js google-signin-test.js workspace-whatsapp-test.js workspace-search-console-test.js",
     "test:google-signin": "node --test google-signin-test.js",
     "admin": "node server.js admin",
     "setup:gmail": "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File \"Setup Gmail.ps1\"",
@@ -22,7 +22,9 @@
     "setup:lead-integrations": "node setup-lead-integrations.mjs",
     "test:workspace-whatsapp": "node --test workspace-whatsapp-test.js",
     "demo:performance": "node performance-demo.mjs",
-    "test:performance-demo": "node --test performance-demo-test.mjs"
+    "test:performance-demo": "node --test performance-demo-test.mjs",
+    "test:search-console": "node --test workspace-search-console-test.js",
+    "check:search-console-ui": "node search-console-check.mjs"
   },
   "dependencies": {
     "@simplewebauthn/server": "14.2.1",
