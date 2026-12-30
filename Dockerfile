@@ -17,7 +17,7 @@ COPY workspace-gmail.js ./
 COPY workspace-calendar.js ./
 COPY workspace-search-console.js ./
 COPY buyer-sms.js ./
-COPY workspace-whatsapp.js ./
+COPY workspace-whatsapp.js gemini-qualification.js whatsapp-qualification.js ./
 COPY local-voice.js ./
 COPY platform-signup.js ./
 COPY platform-passkeys.js gmail-signup.js ./

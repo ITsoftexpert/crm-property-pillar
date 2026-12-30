@@ -48,6 +48,7 @@ import { workflows } from "./workflows.js";
 import { workspaceEmail, loadWorkspaceEmailKey } from "./workspace-email.js";
 import { workspaceSearchConsole } from "./workspace-search-console.js";
 import { workspaceWhatsApp } from "./workspace-whatsapp.js";
+import { whatsappQualification } from "./whatsapp-qualification.js";
 import { platformSignupSettings } from "./platform-signup.js";
 import { platformPasskeys } from "./platform-passkeys.js";
 import { platformEmailPath, readPlatformEmailFile } from "./platform-email-file.js";
@@ -230,6 +231,7 @@ export function app(path, now = Date.now, options = {}) {
     field,
   });
   const ai = sales({
+    qualify: input => options.qualification?.enqueue(input),
     buyerLink: (f, l) => conversion.buyerLink(f, l),
     allowed: (id) => permits(firm(id), "whatsapp_ai"),
     revokeVoice: (id, l) => comm.revoke(id, l),
@@ -258,10 +260,11 @@ export function app(path, now = Date.now, options = {}) {
       check,
       transport: options.transport,
       config,
-      onStatus: status => options.workspaceWA?.status(config.firm, config.number, status),
+      onStatus: status => { options.workspaceWA?.status(config.firm, config.number, status); options.qualification?.status(config.firm, config.number, status); },
       dispatchTemplates: () => options.workspaceWA?.dispatch(config.firm),
       current: () => options.workspaceWA?.current(config.firm, config.number, config.token) ?? true,
       canReply: phone => options.workspaceWA?.aiAllowed(config.firm, phone) ?? true,
+      canSendTurn: turn => options.qualification?.allowTurn(config.firm, turn) ?? true,
       receive: async (id, b, ext, number) => {
         const forward =
           config.vaultSender === b.phone &&
@@ -272,7 +275,7 @@ export function app(path, now = Date.now, options = {}) {
           ? {}
           : forward
             ? await listingDraft(b.text.slice(6))
-            : await understand(b.text);
+            : !b.voice && options.qualification?.handles(id, b.phone) ? {} : await understand(b.text);
         expire();
         tx(() => {
           if (one("SELECT id FROM turns WHERE firm=? AND external=?", id, ext))
@@ -296,6 +299,11 @@ export function app(path, now = Date.now, options = {}) {
           if (config.workspaceManaged && !options.workspaceWA.current(id, number, config.token)) return;
           const previousTurn = config.workspaceManaged ? (one("SELECT MAX(id) id FROM turns WHERE firm=?", id).id || 0) : 0;
           Object.assign(b, options.workspaceWA?.inbound(id, b.phone, b.contextMessage) || {});
+          if (options.qualification?.resolveInbound(id, b, ext, number) === "stale") return;
+          const enquiryRef = !b.geminiManaged && /\bRef\s+([a-f0-9-]{36})\b/i.exec(b.text)?.[1];
+          const ownLead = one("SELECT id FROM prospects WHERE firm=? AND phone=?", id, b.phone);
+          const linked = ownLead && ops.context(f, u, false, crm).many("websiteEnquiry").find(e => e.lead === ownLead.id && e.chatRef === enquiryRef && b.projectCandidates?.includes(e.project));
+          if (!b.geminiManaged && linked) { b.enquiryPinned = true; b.projectContext = linked.project; b.enquiryContext = linked.id; b.enquiryContexts[linked.project] = linked.id; }
           const result = ai
             .workspace(f, u, false, team, crm)
             .act(b, model, ext);
@@ -320,7 +328,7 @@ export function app(path, now = Date.now, options = {}) {
           if (result.id && (b.projectContext || b.requireProjectChoice || b.projectUnavailable)) {
             const lead = one("SELECT lead FROM threads WHERE firm=? AND id=?", id, result.id)?.lead;
             const project = b.projectContext && one("SELECT name FROM items WHERE firm=? AND id=? AND kind='projects'", id, b.projectContext);
-            if (lead) ops.context(f, u, false, crm).note(lead, "WhatsApp conversation linked · " + (project?.name || "project clarification required"));
+            if (lead) ops.context(f, u, false, crm).note(lead, "WhatsApp conversation linked · " + (project?.name || "project clarification required") + (b.enquiryResolution?.status === "linked" ? " · enquiry #" + b.enquiryResolution.enquiry : ""));
           }
         });
       },
@@ -667,6 +675,7 @@ export function app(path, now = Date.now, options = {}) {
     canInstall: (id, number) => (!numbers.has(number) || numbers.get(number) === id) && (!options.inboxFor(id) || options.inboxFor(id).number === number),
     install: (id, config) => { check(!numbers.has(config.number) || numbers.get(config.number) === id, "WhatsApp sender is assigned to another workspace.", 409); numbers.set(config.number, id); tenants.set(id, { config, client: makeWA(config) }); },
   });
+  options.qualification = whatsappQualification({ options, ops, firm, one, all, run, tx, now, check });
   const bridge = integrationHub({
     options,
     firm,
@@ -971,7 +980,11 @@ export function app(path, now = Date.now, options = {}) {
           };
         }
         if (b.op === "auth-options") {
-          check(b.intent && ["save", "save-email", "test", "enroll"].includes(b.intent.op), "Choose a valid Windows Hello action.", 400);
+          const intent = b.intent;
+          const paymentActions = ["save", "test", "enable", "disconnect", "recover", "retryEvent", "closeEvent", "refund", "refundStatus"];
+          const signupActions = ["save", "save-email", "test", "enroll"];
+          const actions = intent?.scope === "paymentsetup" ? paymentActions : !intent?.scope || intent.scope === "signupdelivery" ? signupActions : [];
+          check(intent && typeof intent === "object" && !Array.isArray(intent) && actions.includes(intent.op), "Choose a valid Windows Hello action.", 400);
           return () => passkeys.options(h, u, b, model.origin, authorize);
         }
         check(["enroll-finish", "auth-finish"].includes(b.op), "Unknown passkey action.", 400);
@@ -1129,7 +1142,10 @@ export function app(path, now = Date.now, options = {}) {
       if (action === "paymentsetup") {
         check(u.admin, "Platform Super Admin access required.", 403);
         if (b.op !== "state") {
-          if (b.passkeyProof) passkeys.consume(h, u.id, b.passkeyProof, b);
+          if (b.passkeyProof) {
+            check(b.scope === "paymentsetup", "Verify this payment action with Windows Hello again.", 403);
+            passkeys.consume(h, u.id, b.passkeyProof, b);
+          }
           else { check(u.security.mfa, "Set up Windows Hello or an authenticator before managing platform payments.", 403); security.verify(u, b.otp); }
         }
         const authorize = () => check(one("SELECT u.id FROM users u JOIN sessions s ON s.user=u.id WHERE s.hash=? AND u.id=? AND u.admin=1 AND s.expires>?", h, u.id, now()), "Sign in again as Platform Super Admin.", 401);
@@ -1142,6 +1158,7 @@ export function app(path, now = Date.now, options = {}) {
         const state = () => ({ ...signupSettings.state(), mfa: !!u.security.mfa, ...passkeys.state(u.id) });
         if (b.op === "state") return state();
         check(["save", "save-email", "test"].includes(b.op), "Unknown signup delivery action.", 400);
+        check(!b.scope || b.scope === "signupdelivery", "Use a Signup Delivery action approval for this screen.", 403);
         if (b.passkeyProof) passkeys.consume(h, u.id, b.passkeyProof, b);
         else {
           check(u.security.mfa, "Set up Windows Hello or an authenticator before changing signup delivery settings.", 403);
@@ -2615,6 +2632,7 @@ export function app(path, now = Date.now, options = {}) {
     }
   }
   const jobs = setInterval(() => {
+    if (!options.manualQualification) options.qualification.tick().catch(() => console.error("WhatsApp qualification worker failed"));
     scheduled(() => pay.tick());
     if (!options.manualFinance) financeConnections.tick().catch(() => console.error("Finance integration worker failed"));
     if (!options.manualLeadSources)
@@ -2677,6 +2695,7 @@ export function app(path, now = Date.now, options = {}) {
     performanceTick: performanceAds.tick,
     conversionTick: conversion.tick,
     bridgeTick: bridge.tick,
+    qualificationTick: options.qualification.tick,
     financeTick: financeConnections.tick,
     billingTick: pay.tick,
     leadSourcesTick: leadSources.tick,
@@ -2765,6 +2784,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           : /^\d{1,3}$/.test(process.env.CRM_TRIAL_DAYS)
             ? Number(process.env.CRM_TRIAL_DAYS)
             : NaN,
+      gemini: { apiKey: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite" },
       google: readGoogleSettings(process.env.CRM_GOOGLE_FILE),
       voice: optional(process.env.CRM_VOICE_FILE),
       growth: optional(process.env.CRM_GROWTH_FILE),

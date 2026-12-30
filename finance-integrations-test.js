@@ -307,3 +307,39 @@ if(process.env.PILLAR_FINANCE_PG_FILE)test("PostgreSQL finance migration is addi
     assert.equal((await db.query("SELECT count(*) FROM billing_inbox")).rows[0].count,"0");
   }finally{await db.query("DROP SCHEMA IF EXISTS "+schema+" CASCADE");await db.end();}
 });
+
+
+function testPasskey(x,uid) {
+  // Metadata-only test credential. Browser checks perform actual WebAuthn signing.
+  x.run('INSERT INTO platform_passkeys(id,uid,public_key,counter,transports,created) VALUES(?,?,?,?,?,?)',Buffer.from('finance-offline-credential-'+uid).toString('base64url'),uid,'offline-unused-public-key',0,'["internal"]',x.now());
+}
+test('Payment Setup passkey allowlist accepts every supported payment action only in its own scope',async t=>{
+  const x=await fixture(t),a=await x.admin(),uid=x.one("SELECT id FROM users WHERE email='admin@example.test'").id;
+  testPasskey(x,uid);
+  const local='http://localhost:'+x.server.address().port,headers={host:new URL(local).host,origin:local};
+  for(const op of ['save','test','enable','disconnect','recover','retryEvent','closeEvent','refund','refundStatus']) {
+    x.advance(61000);
+    const challenge=await a.call('passkey',{op:'auth-options',intent:{scope:'paymentsetup',workspace:null,op,revision:null}},200,headers);
+    assert.equal(challenge.userVerification,'required');assert.equal(challenge.rpId,'localhost');
+  }
+  for(const intent of [{scope:'paymentsetup',op:'save-email'},{scope:'signupdelivery',op:'enable'},{scope:'other-screen',op:'save'}]){
+    x.advance(61000);await a.call('passkey',{op:'auth-options',intent},400,headers);
+  }
+  x.advance(61000);await a.call('passkey',{op:'auth-options',intent:{op:'save-email',revision:null}},200,headers);
+  assert.equal(x.one('SELECT COUNT(*) n FROM platform_billing').n,0,'approval requests never save or enable a gateway');
+});
+test('HTTPS staging uses enrolled TOTP even when the admin also has an existing localhost passkey',async t=>{
+  let reads=0;
+  const x=await fixture(t,{origin:'https://payment-staging.example.test',staging:true,transport:async url=>{reads++;assert(url.endsWith('/payments?count=1'));return Response.json({items:[]});}});
+  const a=await x.admin(),uid=x.one("SELECT id FROM users WHERE email='admin@example.test'").id;testPasskey(x,uid);
+  let state=await a.act({op:'save',scope:'paymentsetup',workspace:null,provider:'razorpay',mode:'sandbox',revision:null,keyId:'rzp_test_totp',key:'offline-fixture-secret',webhook:'offline-fixture-webhook-secret'});
+  assert.equal(state.hasPasskey,true);assert.equal(state.mfa,true);
+  state=await a.act({op:'test',scope:'paymentsetup',workspace:null,revision:state.revision});assert.equal(state.status,'Test accepted');assert.equal(reads,1);
+  await a.call('passkey',{op:'auth-options',intent:{op:'test',scope:'paymentsetup',workspace:null,revision:state.revision}},403);
+  assert.equal(x.one('SELECT COUNT(*) n FROM platform_passkeys WHERE uid=?',uid).n,1);
+});
+test('an admin password cannot replace payment-action MFA',async t=>{
+  const x=await fixture(t);await x.createAdmin('no-factor-admin@example.test',pass);const call=x.client();await call('login',{email:'no-factor-admin@example.test',password:pass});
+  await call('paymentsetup',{op:'save',scope:'paymentsetup',workspace:null,provider:'razorpay',mode:'sandbox',revision:null,keyId:'rzp_test_no_factor',key:'offline-fixture-secret',webhook:'offline-fixture-webhook-secret',password:pass},403);
+  assert.equal(x.one('SELECT COUNT(*) n FROM platform_billing').n,0);
+});

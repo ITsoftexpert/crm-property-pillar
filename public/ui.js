@@ -492,8 +492,10 @@ async function refresh() {
   s = await api("state");
   if (page === "Signup Delivery" && s.u.admin)
     s.platformSignup = await api("signupdelivery", { op: "state" });
-  if (page === "Payment Setup" && s.u.admin)
+  if (page === "Payment Setup" && s.u.admin) {
     s.paymentSetup = await api("paymentsetup", { op: "state" });
+    s.paymentSetup.passkeyAvailable = await PlatformPasskeys.supported();
+  }
   if (!featureTab(page)) page = "Overview";
   if (["Integrations", "Site visits"].includes(page) && s.owner && !s.locked)
     s.calendar = await api("workspacecalendar", { op: "state", workspace: s.u.firm });

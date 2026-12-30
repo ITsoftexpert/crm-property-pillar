@@ -1,5 +1,6 @@
 // Isolated desktop/mobile UI verification. Provider responses are fixtures.
 import { app } from "./server.js";
+import { paymentAuthenticationChecks } from "./finance-payment-auth-check.mjs";
 import { once } from "node:events";
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -33,7 +34,7 @@ async function readableFinance(page) {
 }
 let browser;
 try{
-  browser=await chromium.launch(process.env.PLAYWRIGHT_EXECUTABLE?{executablePath:process.env.PLAYWRIGHT_EXECUTABLE}:{});
+  browser=await chromium.launch({...(process.env.PLAYWRIGHT_EXECUTABLE?{executablePath:process.env.PLAYWRIGHT_EXECUTABLE}:{}),args:["--host-resolver-rules=MAP finance-staging.example.test 127.0.0.1"]});
   const context=await browser.newContext({viewport:{width:1360,height:900}}),page=await context.newPage();
   page.setDefaultTimeout(12000);const errors=[];page.on("pageerror",e=>errors.push(e.message));
   const settled=()=>page.waitForFunction(()=>typeof busy!=="undefined"&&!busy);
@@ -94,6 +95,7 @@ try{
   assert.equal(await adminPage.getByRole("button",{name:"Enable checkout",exact:true}).count(),0);
   await readableFinance(adminPage);
   await adminPage.screenshot({path:".private/finance-check/payments-desktop.png",fullPage:true});
+  await paymentAuthenticationChecks({browser,readableFinance});
   assert.deepEqual(errors,[]);
   console.log("Finance UI checks passed: encrypted settings forms, Zoho verification, custom feed routing, payment setup with MFA, setup-required checkout, readable contrast and mobile layout.");
 }finally{await browser?.close();await new Promise(resolve=>runtime.server.close(resolve));}

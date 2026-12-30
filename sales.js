@@ -54,6 +54,7 @@ function budget(t) {
 }
 export function sales({
   buyerLink,
+  qualify,
   allowed = () => true,
   revokeVoice,
   pay,
@@ -304,6 +305,7 @@ export function sales({
         z = normalize(text),
         p = JSON.parse(t.profile),
         time = now();
+      if (external && b.geminiManaged && Number.isSafeInteger(b.providerTimestamp)) p.whatsappInbound = {providerAt:b.providerTimestamp,message:external};
       turn(t, "Buyer", text, b.voice ? "Voice" : "Text", external);
       run(
         "UPDATE turns SET delivery='Suppressed' WHERE thread=? AND delivery='Pending'",
@@ -364,18 +366,42 @@ export function sales({
           run("UPDATE threads SET mode='Human' WHERE id=?", t.id);
         return { id: t.id };
       }
-      if (!debit(id, f.credits)) {
+      if (!(external && Array.isArray(b.projectCandidates) && b.geminiManaged) && !debit(id, f.credits)) {
         run("UPDATE threads SET mode='Human' WHERE id=?", t.id);
         turn(t, "System", "Monthly AI allowance reached. Team review needed.");
         return { id: t.id };
       }
-      if (external && Array.isArray(b.projectCandidates)) {
+      if (external && b.geminiManaged && b.enquiryResolution) {
+        const resolution=b.enquiryResolution;
+        p.portalScoped=true;
+        if(resolution.status!=='linked') {
+          p.enquiryLinkBlocked=resolution.reason;
+          delete p.offer;delete p.project;delete p.enquiry;delete p.qualification;
+          if(resolution.reason!=='multiple-enquiries')delete p.pending;
+          if(resolution.reason==='multiple-enquiries') {
+            p.awaitingProjects=b.projectCandidates;
+            p.pending=text;
+          }
+          run('UPDATE threads SET profile=?,due=NULL WHERE id=?',JSON.stringify(p),t.id);
+          const answer=resolution.reason==='invalid-reference'?'That enquiry reference could not be verified for your number. Please resend the exact Ref from your callback confirmation.':resolution.reason==='confirmation-required'?'Please resend the exact enquiry Ref to confirm which enquiry we should continue.':resolution.reason==='unavailable'?'This enquiry is unavailable. Please ask the project team for help.':'Which project/enquiry do you mean? Please resend its exact Ref from your callback confirmation.'+(b.projectCandidates.length>1?'\n'+b.projectCandidates.map((id,index)=>(index+1)+'. '+project(id)?.name).join('\n'):'');
+          turn(t,'Assistant',answer,'Enquiry clarification');
+          return {id:t.id,answer};
+        }
+        const enquiry=get("SELECT id,body FROM op_records WHERE firm=? AND id=? AND lead=? AND project=? AND kind='websiteEnquiry'",resolution.enquiry,l.id,resolution.project);
+        check(enquiry,'The enquiry link is unavailable.',409);
+        const facts=JSON.parse(enquiry.body).qualification||{};
+        if(p.enquiryLink?.generation!==resolution.generation)delete p.offer;
+        p.enquiryLink={...resolution};delete p.enquiryLink.status;delete p.enquiryLinkBlocked;
+        p.project=resolution.project;p.enquiry=resolution.enquiry;
+        p.qualification={enquiry:resolution.enquiry,project:resolution.project,status:'Open',facts:Object.fromEntries(Object.entries(facts).map(([k,v])=>[k,v.value]))};
+        delete p.awaitingProjects;
+      } else if (external && Array.isArray(b.projectCandidates)) {
         p.portalScoped = true;
         const candidates = b.projectCandidates.map(k => project(k)).filter(r => {
           const site = r && get("SELECT details FROM op_sites WHERE firm=? AND project=?", r.id);
           return site && JSON.parse(site.details).published;
         });
-        let selected = candidates.find(r => r.id === b.projectContext) || candidates.find(r => z.includes(normalize(r.name)));
+        let selected = ((b.enquiryPinned || !b.geminiManaged) ? candidates.find(r => r.id === b.projectContext) : null) || candidates.find(r => z.includes(normalize(r.name))) || candidates.find(r => r.id === b.projectContext) || (b.geminiManaged && p.geminiContext ? candidates.find(r => r.id === p.project) : null);
         if (!selected && /^[1-9]\d?$/.test(z) && Array.isArray(p.awaitingProjects)) selected = candidates.find(r => r.id === p.awaitingProjects[Number(z) - 1]);
         if (b.projectUnavailable || !candidates.length) {
           run("UPDATE threads SET mode='Human',due=NULL WHERE id=?", t.id);
@@ -385,15 +411,16 @@ export function sales({
         if (!selected) {
           delete p.project; delete p.offer;
           p.awaitingProjects = candidates.map(r => r.id);
-          p.pending = /visit|tour|appointment/.test(z) ? "visit" : text;
+          p.pending = b.geminiManaged ? text : /visit|tour|appointment/.test(z) ? "visit" : text;
           run("UPDATE threads SET profile=?,due=NULL WHERE id=?", JSON.stringify(p), t.id);
           const answer = "Which project do you mean? Reply with its number or name.\n" + candidates.map((r, i) => (i + 1) + ". " + r.name).join("\n");
           turn(t, "Assistant", answer, "Project clarification");
           return { id: t.id, answer };
         }
-        if (p.project !== selected.id) delete p.offer;
+        const previousEnquiry = p.project === selected.id ? p.enquiry : null;
+        if (p.project !== selected.id) { delete p.offer; delete p.qualification; }
         p.project = selected.id;
-        p.enquiry = b.enquiryContext;
+        p.enquiry = b.enquiryPinned ? b.enquiryContext : (b.geminiManaged && previousEnquiry) || b.enquiryContexts?.[selected.id] || b.enquiryContext;
         delete p.awaitingProjects;
       }
       if (
@@ -416,6 +443,10 @@ export function sales({
         run("UPDATE threads SET profile=? WHERE id=?", JSON.stringify(p), t.id);
         turn(t, "Assistant", answer, "Booking desk");
         return { id: t.id, answer };
+      }
+      if (external && b.geminiManaged && !b.voice && p.portalScoped && qualify && !(p.offer && /^(yes|confirm|cancel)$/i.test(z))) {
+        const queued = qualify({ f, t, l, p, b, external });
+        if (queued) { run("UPDATE threads SET profile=?,due=NULL WHERE id=?", JSON.stringify(p), t.id); return { id: t.id, ...queued }; }
       }
       const allProjects = list(
         "SELECT * FROM items WHERE firm=? AND kind='projects'",

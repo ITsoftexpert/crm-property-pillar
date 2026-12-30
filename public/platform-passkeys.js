@@ -7,6 +7,12 @@ const PlatformPasskeys = (() => {
     if (!response.ok) throw Error(result.error || "Windows Hello request failed.");
     return result;
   }
+  async function supported() {
+    try {
+      return location.protocol === "http:" && location.hostname === "localhost" && !!window.isSecureContext && !!window.PublicKeyCredential &&
+        await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+    } catch { return false; }
+  }
   async function available() {
     if (location.hostname !== "localhost") throw Error("Open the localhost link above and sign in with your existing admin account first.");
     if (!window.isSecureContext || !window.PublicKeyCredential || !await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())
@@ -57,5 +63,5 @@ const PlatformPasskeys = (() => {
       if (form.isConnected) { form.elements.password.value = ""; if (form.elements.otp) form.elements.otp.value = ""; delete form.dataset.pending; button.disabled = false; }
     }
   }
-  return { view, verify, enroll };
+  return { view, verify, enroll, supported };
 })();

@@ -245,3 +245,50 @@ Manual acceptance must use real sandbox/test accounts: gateway success/failure/d
 New: `payment-setup.js`, `finance-integrations.js`, `finance-adapters.js`, `finance-http.js`, `finance-schema.js`, `public/finance-integrations.js`, `partner-website-adapter.mjs`, `finance-integrations-test.js`, `finance-integrations-check.mjs`, this guide.
 
 Extended: `billing.js`, `providers.js`, `integrations.js`, `vendor33.js`, `workspace-email.js`, `server.js`, `upgrade20.js`, `schema20.sql`, `recovery31.sql`, `public/account.js`, `public/integrations.js`, `public/vendor33.js`, `public/ui.js`, `public/index.html`, `public/style.css` (scoped finance card styles), `package.json`, `Dockerfile`, `.dockerignore`, `Caddyfile.stage35`, `README.md`, `RUNTIME.md`.
+
+
+## Payment Setup verification update — 29 December 2026
+
+Open Platform Super Admin → Payment Setup (/payment-setup). On the existing local
+runtime use http://localhost:57120/payment-setup for Windows Hello. If both an enrolled,
+available Windows Hello passkey and an authenticator exist, each payment form provides
+a **Verify with** choice. Select **Authenticator code** to enter a fresh TOTP. On hosted
+HTTPS origins, use the enrolled authenticator; this build's Windows Hello RP remains
+localhost. An unusable/missing factor shows Security setup instructions and blocks
+submission. Do not reset existing passkeys or use the admin password as payment MFA.
+
+The browser prepares the payment payload once: normalize an empty revision to null,
+remove the UI-only verification selector, set workspace:null explicitly to match the
+shared request helper, and include scope:paymentsetup in the exact approved payload.
+After Windows Hello only passkeyProof is attached. The global passkey digest algorithm,
+session/admin binding, expiry, single-use grants and user-verification requirement are
+unchanged. Signup Delivery retains its own action scope and first/additional enrollment
+checks. All nine supported payment operations (save, test, enable, disconnect, recover,
+retryEvent, closeEvent, refund, refundStatus) have a payment-specific approval allowlist.
+Approving one action/payload does not authorize another action, amount, field or screen.
+
+Save does not enable checkout. A successful API test does not bypass the existing
+verified-gateway and canonical HTTPS CRM_ORIGIN prerequisites. Localhost-only testing
+therefore remains checkout-disabled even after Windows Hello and a successful test.
+This authentication update adds no schema migration, runtime dependency or credentials.
+Restart the normal backend and reload matching browser assets when ready to use it.
+
+Verification commands remain npm.cmd run test:finance and npm.cmd run check:finance-ui,
+using the Playwright setup above. The browser check includes finance-payment-auth-check.mjs:
+actual form submission with a Chromium virtual WebAuthn authenticator; exact approved
+versus submitted payloads; action/amount/field, session/admin, replay, expiry and cross-screen
+rejection; local checkout blocking; Signup Delivery passkey smoke; and authenticator
+selection when both factors are enrolled. The HTTPS test is an isolated local TLS proxy
+with a synthetic host, Secure cookies, an in-memory hosted-mode backend, a retained
+passkey and generated test TOTP. It does not contact a deployed staging host or a gateway.
+
+The TLS test uses OpenSSL (Git for Windows supplies the default path). If needed, point
+the process-scoped PILLAR_TEST_OPENSSL at the installed executable. Its short-lived test
+certificate/key and encrypted signup fixture live in a private OS temporary directory
+and are removed after the run. Synthetic credentials and OTPs are never logged; screenshots
+are captured only after password/code fields are empty under ignored .private/finance-check/.
+
+Results for this update: test:finance 16 passed; check:finance-ui passed for localhost
+virtual Windows Hello and the isolated HTTPS authenticator fixture. Real deployed HTTPS
+staging, actual Windows Hello hardware, Razorpay Sandbox credentials, checkout/payment,
+and signed provider webhook verification remain manual checks; none were performed here.

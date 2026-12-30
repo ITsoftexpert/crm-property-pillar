@@ -5,6 +5,7 @@ import { blocked39 } from "./privacy39.js";
 import { buyerPortalSMS } from "./buyer-sms.js";
 import {
   randomBytes,
+  randomUUID,
   randomInt,
   createCipheriv,
   createDecipheriv,
@@ -1471,7 +1472,7 @@ export function operations({
       valid(typeof b.submission === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(b.submission), "Refresh this page and try again.", 400);
       const accepted = { accepted: true, message: "Thank you. Your callback request has been received." };
       const ref = site.project + "-" + b.submission;
-      if (rec("websiteEnquiry", ref)) return accepted;
+      if (rec("websiteEnquiry", ref)) return { ...accepted, whatsappURL: options.qualification?.link(id, rec("websiteEnquiry", ref)) || null };
       // Persist the workspace cap across restarts. Apply capacity checks before
       // looking up a phone so a public response cannot reveal an existing lead.
       check(list("SELECT id FROM op_records WHERE firm=? AND kind='websiteEnquiry' AND at>? LIMIT 100", now() - 3600000).length < 100,
@@ -1485,11 +1486,13 @@ export function operations({
         op: "lead", name: b.name.trim(), phone, source: "Website", budget,
       }).id;
       const recent = get("SELECT id FROM op_records WHERE firm=? AND kind='websiteEnquiry' AND lead=? AND project=? AND at>? LIMIT 1", lead, site.project, now() - 60000);
-      const enquiry = save("websiteEnquiry", ref, lead, site.project, { budget: budget || null });
+      const enquiry = save("websiteEnquiry", ref, lead, site.project, { budget: budget || null, chatRef: randomUUID() });
       if (!recent) note(lead, "Website callback enquiry · " + site.name + " · /p/" + site.slug + " · Name: " + b.name.trim() + (budget ? " · Budget INR " + budget : " · Budget not provided"));
       // A separate, purpose-specific consent never changes audience or portal access.
       try { options.workspaceWA?.queue(id, site, enquiry, phone, b.whatsappBrochure === true, !!recent); }
       catch { note(lead, "WhatsApp Brochure + Maps: Skipped · consent/delivery setup could not be recorded. Callback retained."); }
+      try { accepted.whatsappURL = options.qualification?.website(id, site, enquiry, phone, b.whatsappEnquiry === true, !!recent) || null; }
+      catch { note(lead, "WhatsApp enquiry welcome: Skipped; callback retained."); }
       return accepted;
     }
     return {

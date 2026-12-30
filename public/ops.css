@@ -271,3 +271,26 @@ body aside.publicFAQ {
 }
 
 .receipt37 {overflow-wrap: anywhere;}
+
+
+.projectPage .portal-whatsapp-chat {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 44px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 11px 18px;
+  border-radius: 9px;
+  background: #106d60;
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+}
+.projectPage .portal-whatsapp-chat:focus-visible {
+  outline: 3px solid #106d60;
+  outline-offset: 3px;
+}
+@media (max-width: 600px) {
+  .projectPage .portal-whatsapp-chat { width: 100%; }
+}

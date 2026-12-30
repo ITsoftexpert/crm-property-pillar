@@ -55,13 +55,21 @@ const FinanceConnections = (() => {
   }
   function payments(x) {
     if (!x) return "<article>Payment settings unavailable. Refresh this page.</article>";
-    const verify = () => x.hasPasskey ? '<p>Windows Hello will verify this action.</p>' :
-      x.mfa ? field("Current authenticator code","otp","","password") : '<p>Set up an authenticator in Security, or Windows Hello in Signup Delivery, before changing payments.</p>';
-    const paymentAction = (op,label,data={},html="") => action("paymentsetup",op,label,{revision:x.revision || "",...data},html+verify());
+    const hello = x.hasPasskey === true && x.passkeyAvailable === true, code = !!x.mfa;
+    const verify = () => {
+      if (!hello && !code) return '<p role="status">Verification setup required. Open Security to set up an authenticator.</p>';
+      const chooser = hello && code
+        ? '<label>Verify with<select name="verificationMethod" data-payment-factor><option value="passkey">Windows Hello</option><option value="totp">Authenticator code</option></select></label>'
+        : hidden("verificationMethod", hello ? "passkey" : "totp");
+      return chooser + (code ? '<div data-payment-code '+(hello ? 'hidden' : '')+'><label>Current authenticator code<input name="otp" type="password" autocomplete="one-time-code" maxlength="80" '+(hello ? 'disabled' : 'required')+'></label><small>Use a fresh code from your enrolled authenticator for this action.</small></div>' : '<p>Windows Hello will verify this exact payment action.</p>');
+    };
+    const paymentAction = (op,label,data={},html="") => '<form data-a="phase3">' + hidden("scope","paymentsetup") + hidden("op",op) +
+      Object.entries({revision:x.revision || "",...data}).map(([k,v])=>hidden(k,v)).join("") + html + verify() +
+      '<button type="submit" '+(!hello&&!code ? 'disabled' : '')+'>'+label+'</button><p data-payment-status role="status" aria-live="polite"></p></form>';
     return '<section class="sales30 finance3"><article><h3>Platform payment gateway</h3><p>Only the Platform Super Admin manages the merchant account. Workspace owners see their own orders, credits and receipts.</p>' +
       `<p><strong>${esc(x.status)}</strong> · ${esc(x.mode)} · Source: ${esc(x.source)}</p>${x.error ? `<p role="alert">${esc(x.error)}</p>` : ""}` +
       (!x.ready ? '<p role="alert">Setup required: private platform vault unavailable.</p>' : "") +
-      (!x.mfa && !x.hasPasskey ? btn("Open Security","nav","Security","ghost") + btn("Set up Windows Hello","nav","Signup Delivery","ghost") : "") +
+      (!hello && !code ? '<p role="alert">No usable payment verification is set up for this address. Enroll an authenticator in Security. Windows Hello works only on localhost with an available platform authenticator; saved passkeys do not need resetting.</p>' + btn("Open Security","nav","Security","ghost") + (location.hostname === "localhost" ? btn("Set up Windows Hello","nav","Signup Delivery","ghost") : "") : "") +
       (x.originRequired ? '<p>Setup required for checkout: configure the canonical public HTTPS CRM_ORIGIN and provider callback.</p>' : "") +
       `<p>Provider callback</p><code>${esc(x.callback || "Setup required: configure the public HTTPS CRM origin.")}</code>` +
       `<p>Signed payment webhook: ${x.webhookVerified ? "received and processed" : "awaiting a provider test transaction"}</p>` +
@@ -82,10 +90,23 @@ const FinanceConnections = (() => {
         (e.status === "Review" ? paymentAction("retryEvent","Retry stored event",{provider:e.provider,eventid:e.eventid}) +
           paymentAction("closeEvent","Record no adjustment after review",{provider:e.provider,eventid:e.eventid},field("Provider/ledger evidence reference","evidence")+field("Type CLOSE","confirm")) : "") + '</div>').join("") || '<p>No verified webhook events received.</p>') + '</article></section>';
   }
+  function factor(formElement) {
+    const method=formElement.elements.verificationMethod?.value, holder=formElement.querySelector('[data-payment-code]');
+    if (!holder) return;
+    const input=holder.querySelector('[name="otp"]'), useCode=method === "totp";
+    holder.hidden=!useCode;input.disabled=!useCode;input.required=useCode;
+    if (!useCode) input.value="";
+  }
+  document.addEventListener("change", event => {
+    if (event.target.matches('[data-payment-factor]')) factor(event.target.form);
+  });
   async function submit(formElement) {
     if (busy) return;
     busy = true;
     const data = Object.fromEntries(new FormData(formElement)), scope = data.scope; delete data.scope;
+    const payment=scope === "paymentsetup", status=formElement.querySelector('[data-payment-status]');
+    const button=formElement.querySelector('button[type="submit"],button:not([type])'), label=button?.textContent;
+    const controls=[...formElement.querySelectorAll('input,select,textarea,button')].map(el=>[el,el.disabled]);
     try {
       if (data.revision === "") data.revision = null;
       if (data.useWorkspace) data.useWorkspace = data.useWorkspace === "true";
@@ -96,13 +117,37 @@ const FinanceConnections = (() => {
           data.confirmUncertain = true;
         }
       }
-      if (scope === "paymentsetup" && s.paymentSetup?.hasPasskey) { delete data.otp; data.passkeyProof = await PlatformPasskeys.verify(data); }
-      const result = await api(scope, data);
+      let request=data;
+      if (payment) {
+        const method=data.verificationMethod;delete data.verificationMethod;
+        // Explicitly match the shared API helper's final body before requesting approval.
+        // The scope is part of the existing exact digest; another screen cannot consume it.
+        data.workspace=null;data.scope="paymentsetup";
+        if (method === "passkey") {
+          if (!s.paymentSetup?.hasPasskey || !s.paymentSetup?.passkeyAvailable) throw Error("Windows Hello is unavailable at this address. Choose an enrolled authenticator, or open Security to set it up.");
+          delete data.otp;
+        } else if (method !== "totp" || !s.paymentSetup?.mfa) throw Error("Set up an authenticator in Security before authorizing this payment action.");
+        Object.freeze(data);
+        formElement.setAttribute('aria-busy','true');controls.forEach(([el])=>el.disabled=true);
+        if (button) button.textContent=method === "passkey" ? "Verifying with Windows Hello…" : "Verifying authenticator…";
+        if (status) status.textContent="Verifying this payment action…";
+        if (method === "passkey") request={...data,passkeyProof:await PlatformPasskeys.verify(data)};
+        if (button) button.textContent=data.op === "save" ? "Saving…" : "Processing…";
+        if (status) status.textContent=data.op === "save" ? "Saving payment settings…" : "Processing authorized payment action…";
+      }
+      const result = await api(scope, request);
       if (formElement.isConnected) for (const input of formElement.querySelectorAll('input[type="password"]')) input.value = "";
       await refresh();
       msg(result.message || (result.queued ? "Queued. Refresh status to review the result." : "Changes saved"));
-    } catch(e) { msg(e.message); }
-    finally { busy = false; }
+    } catch(e) { if (status && formElement.isConnected) status.textContent=e.message;msg(e.message); }
+    finally {
+      busy = false;
+      if (payment && formElement.isConnected) {
+        formElement.removeAttribute('aria-busy');controls.forEach(([el,disabled])=>el.disabled=disabled);
+        if (button) button.textContent=label;
+        factor(formElement);
+      }
+    }
   }
   return { view, payments, submit };
 })();

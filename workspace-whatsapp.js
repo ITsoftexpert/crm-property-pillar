@@ -49,9 +49,12 @@ export function workspaceWhatsApp({ options, ops, firm, one, all, run, tx, now, 
       hasToken: !!c.token, hasSecret: !!c.secret, hasVerify: !!c.verify,
       allowedPhones: (r?.allowed || []).map(p => "+" + p).join("\n"), checked: r?.checked || {},
       enabled: r?.enabled || { otp: false, brochure: false, ai: inherited?.send === true },
-      readiness: Object.fromEntries(["otp", "brochure", "ai"].map(flow => [flow, ready(id, flow)])),
+      readiness: Object.fromEntries(["otp", "brochure", "ai", "welcome"].map(flow => [flow, ready(id, flow)])),
+      qualification: { enabled: false, idleMinutes: 30, welcomeTemplate: "", welcomeLanguage: "en_US", ...(r?.qualification || {}) }, geminiReady: !!options.qualification?.ready, geminiModel: options.qualification?.model || "gemini-3.5-flash-lite",
       message: r?.message || "", webhook: new URL("/whatsapp/" + id, origin).href,
       projects: all("SELECT s.project,i.name FROM op_sites s JOIN items i ON i.id=s.project AND i.firm=s.firm WHERE s.firm=? ORDER BY i.name", id).map(p => ({ ...p, uploaded: !!d(id).rec("waBrochureAsset", p.project) })),
+      enquiryJobs: ['waEnquiryWelcome','waQualJob','waQualSession'].flatMap(kind=>d(id).many(kind).map(j=>({...j,kind}))).sort((a,b)=>(b.updated||b.at)-(a.updated||a.at)).slice(0,60).map(j=>({kind:j.kind,enquiry:j.enquiry,project:j.project,status:j.status,delivery:j.replyTurn ? one('SELECT delivery FROM turns WHERE firm=? AND id=?',id,j.replyTurn)?.delivery : null,reason:j.reason||'',at:j.updated||j.at})),
+      aiUsage: d(id).many('waAIUsage').slice(-40).reverse().map(j=>({model:j.model,enquiry:j.enquiry,outcome:j.outcome,inputTokens:j.inputTokens,outputTokens:j.outputTokens,at:j.at})),
       deliveries: d(id).many("waBrochure").slice(-60).reverse().map(j => ({ ref: j.ref, project: j.project, lead: j.lead, status: j.status, reason: j.reason || "", at: j.at })),
     };
   }
@@ -62,6 +65,18 @@ export function workspaceWhatsApp({ options, ops, firm, one, all, run, tx, now, 
     const r = record(id);
     if (b.revision !== (r?.revision || null)) fail("Settings changed. Refresh WhatsApp setup before continuing.", "action", 409);
     const finish = () => state(id, origin);
+    if (b.op === "qualification") {
+      check(r, "Save the workspace WhatsApp sender first.", 400);
+      const idleMinutes = Number(b.idleMinutes), welcomeTemplate = String(b.welcomeTemplate || "").trim(), welcomeLanguage = String(b.welcomeLanguage || "en_US").trim();
+      check(Number.isInteger(idleMinutes) && idleMinutes >= 1 && idleMinutes <= 1440, "Idle closing must be 1 to 1440 minutes.", 400);
+      check(!welcomeTemplate || ![r.otpTemplate,r.brochureTemplate].includes(welcomeTemplate), 'Use a separate text-only enquiry welcome template, not the OTP or brochure template.', 400);
+      check((!welcomeTemplate || /^[a-z0-9_]{1,120}$/.test(welcomeTemplate)) && /^[a-z]{2}(?:_[A-Z]{2})?$/.test(welcomeLanguage), "Check the exact welcome template name and language.", 400);
+      check(b.enabled !== true || (options.qualification?.ready && r.senderChecked && r.enabled.ai), "Configure server Gemini settings and enable the authorized AI Sales sender first.", 400);
+      const sameTemplate = r.qualification?.welcomeTemplate === welcomeTemplate && r.qualification?.welcomeLanguage === welcomeLanguage;
+      save(id, { ...r, qualification: { enabled: b.enabled === true, idleMinutes, welcomeTemplate, welcomeLanguage, epoch: randomUUID() },
+        checked: { ...r.checked, welcome: sameTemplate && r.checked?.welcome }, enabled: { ...r.enabled, welcome: sameTemplate && !!r.enabled?.welcome }, message: "Qualification settings saved without sending. Check and enable the welcome template separately." });
+      return finish();
+    }
     if (b.op === "save" || b.op === "change-sender") {
       const switching = b.op === "change-sender";
       const str = name => typeof b[name] === "string" ? b[name].trim() : "";
@@ -120,10 +135,12 @@ export function workspaceWhatsApp({ options, ops, firm, one, all, run, tx, now, 
           check(allowedOwner(id, u.id) && current?.revision === r.revision && current.number === r.number, "Settings or owner changed during validation. Refresh before trying again.", 409);
           check(!(otpSending.get(id) > 0), "A buyer code is still being sent. Wait for it to finish before changing sender.", 409);
           check(!one("SELECT r.id FROM turns r JOIN threads t ON t.id=r.thread AND t.firm=r.firm WHERE r.firm=? AND t.channel='WhatsApp' AND r.delivery='Sending' LIMIT 1", id) &&
-            !d(id).many("waBrochure").some(job => job.number === r.number && job.status === "Sending"), "An old-sender delivery is in progress. Wait or reconcile its outcome before changing sender.", 409);
+            !d(id).many("waBrochure").some(job => job.number === r.number && job.status === "Sending") &&
+            !d(id).many("waEnquiryWelcome").some(job => job.number === r.number && job.status === "Sending"), "An old-sender delivery is in progress. Wait or reconcile its outcome before changing sender.", 409);
           run("UPDATE turns SET delivery='Suppressed' WHERE firm=? AND delivery='Pending' AND thread IN (SELECT t.id FROM threads t JOIN wa_contact c ON c.thread=t.id WHERE t.firm=? AND t.channel='WhatsApp' AND c.number=?)", id, id, r.number);
           for (const job of d(id).many("waBrochure").filter(job => job.number === r.number && job.status === "Queued"))
             d(id).update("waBrochure", job, { status: "Skipped", reason: "Sender changed before dispatch; not transferred to the new sender.", updated: now() });
+          for (const job of d(id).many('waEnquiryWelcome').filter(job=>job.number===r.number&&job.status==='Queued')) d(id).update('waEnquiryWelcome',job,{status:'Skipped',reason:'Sender changed; welcome not transferred.',updated:now()});
           save(id, next);
           d(id).note(null, "Changed workspace WhatsApp sender; outbound flows paused and template checks cleared");
         });
@@ -154,7 +171,7 @@ export function workspaceWhatsApp({ options, ops, firm, one, all, run, tx, now, 
     }
     if (!r) fail("Save the workspace sender first.");
     if (b.op === "enable" || b.op === "disable") {
-      if (!["otp", "brochure", "ai"].includes(b.flow)) fail("Choose the WhatsApp flow.");
+      if (!["otp", "brochure", "ai", "welcome"].includes(b.flow)) fail("Choose the WhatsApp flow.");
       if (b.op === "enable" && b.flow !== "ai" && !r.checked?.[b.flow]) fail("Check the approved template successfully before enabling this flow.");
       if (b.op === "enable" && b.flow === "ai") check(permits(firm(id), "whatsapp_ai") && firm(id).plan !== "Free", "AI Sales requires an active eligible workspace plan.", 403);
       if (b.op === "enable" && b.flow === "ai" && !r.senderChecked) fail("Check the sender using Check approved templates before enabling AI Sales replies.");
@@ -173,20 +190,22 @@ export function workspaceWhatsApp({ options, ops, firm, one, all, run, tx, now, 
         displayPhone = typeof sender?.display_phone_number === "string" ? sender.display_phone_number.slice(0, 40) : "";
       } catch {}
       if (!senderValid) errors.push("Sender could not be verified under this Business Account ID; check sender ownership and Meta management-read permissions");
-      for (const flow of ["otp", "brochure"]) {
-        const name = r[flow === "otp" ? "otpTemplate" : "brochureTemplate"];
+      for (const flow of ["otp", "brochure", "welcome"]) {
+        const name = flow === "welcome" ? r.qualification?.welcomeTemplate : r[flow === "otp" ? "otpTemplate" : "brochureTemplate"];
+        if (flow === "welcome" && !name) continue;
         if (!name) { errors.push(flow + ": template name missing"); continue; }
         try {
           check(senderValid);
           const response = await (options.transport || fetch)("https://graph.facebook.com/" + c.version + "/" + r.waba + "/message_templates?name=" + encodeURIComponent(name) + "&fields=name,language,status,category,components&limit=100", {
             headers: { Authorization: "Bearer " + c.token }, redirect: "error", signal: AbortSignal.timeout(10000) });
           check(response.ok);
-          const template = (await response.json()).data?.find(t => t.name === name && t.language === r.language && t.status === "APPROVED");
+          const template = (await response.json()).data?.find(t => t.name === name && t.language === (flow === "welcome" ? r.qualification?.welcomeLanguage : r.language) && t.status === "APPROVED");
           check(template);
           const components = template.components || [], body = components.find(v => v.type === "BODY"), header = components.find(v => v.type === "HEADER"), buttons = components.find(v => v.type === "BUTTONS")?.buttons || [];
           const params = [...new Set((body?.text?.match(/\{\{\d+\}\}/g) || []))].sort().join(",");
           if (flow === "otp") check(template.category === "AUTHENTICATION" && !header && params === "{{1}}" && buttons.length === 1 &&
             ((buttons[0].type === "OTP" && buttons[0].otp_type === "COPY_CODE") || (buttons[0].type === "URL" && /^https:\/\/www\.whatsapp\.com\/otp\//.test(buttons[0].url || ""))));
+          else if (flow === "welcome") check(template.category !== "AUTHENTICATION" && !header && params === "{{1}}" && !buttons.length);
           else check(template.category !== "AUTHENTICATION" && header?.format === "DOCUMENT" && params === "{{1}},{{2}}" && !buttons.length && !components.some(v => v.type === "FOOTER" && /\{\{/.test(v.text || "")));
           checked[flow] = true;
         } catch { errors.push(flow + ": require an approved matching language/template layout and Meta template-read permission"); }
@@ -299,17 +318,19 @@ export function workspaceWhatsApp({ options, ops, firm, one, all, run, tx, now, 
   }
   function inbound(id, phone, messageId) {
     const lead = one("SELECT id FROM prospects WHERE firm=? AND phone=?", id, phone);
-    if (!lead) return {};
+    const geminiManaged = record(id)?.qualification?.enabled === true;
+    if (!lead) return geminiManaged ? {geminiManaged, projectCandidates: []} : {};
     const ctx = d(id), enquiries = ctx.many("websiteEnquiry").filter(j => j.lead === lead.id);
-    if (!enquiries.length) return {};
+    if (!enquiries.length) return geminiManaged ? {geminiManaged, projectCandidates: []} : {};
     const active = enquiries.filter(j => { const s = one("SELECT details FROM op_sites WHERE firm=? AND project=?", id, j.project); return s && JSON.parse(s.details).published; });
     const projects = [...new Set(active.map(j => j.project))];
-    const reply = messageId && ctx.many("waBrochure").find(j => j.remote === messageId && j.lead === lead.id && projects.includes(j.project));
+    const contextual = messageId && options.qualification?.context(id, lead.id, messageId);
+    const reply = contextual && projects.includes(contextual.project) ? contextual : messageId && ctx.many("waBrochure").find(j => j.remote === messageId && j.lead === lead.id && projects.includes(j.project));
     return { projectContext: reply?.project || (projects.length === 1 ? projects[0] : null), projectCandidates: projects,
-      requireProjectChoice: projects.length > 1 && !reply, projectUnavailable: !projects.length, enquiryContext: reply?.enquiry || active.at(-1)?.id };
+      requireProjectChoice: projects.length > 1 && !reply, enquiryPinned: !!reply, projectUnavailable: !projects.length, enquiryContext: reply?.enquiry || (!geminiManaged ? active.at(-1)?.id : null), enquiryContexts: Object.fromEntries(projects.map(project => [project, reply?.project === project ? reply.enquiry : !geminiManaged ? active.filter(e => e.project === project).at(-1)?.id : null])), geminiManaged };
   }
   for (const row of all("SELECT firm FROM op_records WHERE kind='workspaceWA' AND ref='meta'")) bind(row.firm);
-  return { act, state, ready, prepareOTP, sendOTP, validOTP, queue, dispatch, status, inbound,
+  return { qualificationConfig: id => { const r = record(id), c = config(id); return c && { ...c, allowed: r.allowed || [], senderChecked: r.senderChecked, displayPhone: r.displayPhone, qualification: r.qualification || {} }; }, act, state, ready, prepareOTP, sendOTP, validOTP, queue, dispatch, status, inbound,
     managed: id => !!record(id),
     current: (id, number, token) => !record(id) || (config(id)?.number === number && config(id)?.token === token),
     aiAllowed: (id, phone) => !record(id) || (ready(id, "ai") && record(id).allowed.includes(phone)) };

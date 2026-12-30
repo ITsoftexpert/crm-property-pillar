@@ -36,6 +36,7 @@
   let enquiryDraft = { name: "", phone: "", budget: "", whatsappBrochure: false },
     enquiryRequest,
     enquirySent = false,
+    enquiryChatURL = "",
     enquiryWorking = false;
   const smsCooldowns = new Map();
   let smsTimer, portalPending = false, portalOperation = "", portalDelivery = "sms";
@@ -149,20 +150,25 @@
       "Request a callback",
       "Enquire about " + page.name + ". The project team will contact you about this request.",
       enquirySent
-        ? '<p class="callback-success" role="status">Thank you. Your callback request has been received.</p>'
+        ? callbackSuccess()
         : '<form data-erp="enquiry" class="opform callback-form" novalidate>' +
           callbackField("name", "Full name", "How should the team address you?", 'type="text" required maxlength="80" autocomplete="name"') +
           callbackField("phone", "Phone with country code", "For example +91 98765 43210.", 'type="tel" required maxlength="40" autocomplete="tel" placeholder="+91 98765 43210"') +
           callbackField("budget", "Budget (optional, INR)", "Enter an amount in rupees, or leave it blank.", 'type="text" inputmode="decimal" maxlength="14" placeholder="For example 6000000"') +
           `<label class="callback-whatsapp-consent"><input type="checkbox" name="whatsappBrochure" ${enquiryDraft.whatsappBrochure ? "checked" : ""}>Send me this project’s brochure and location on WhatsApp.</label>` +
+          `<label class="callback-whatsapp-consent"><input type="checkbox" name="whatsappEnquiry" ${enquiryDraft.whatsappEnquiry ? "checked" : ""}>Start a WhatsApp conversation with the project team about this enquiry. This is separate from marketing consent.</label>` +
           '<p class="callback-privacy">This requests a callback only. It does not sign you up for marketing or unlock private buyer documents.</p>' +
           '<p data-callback-error="action" class="callback-error" role="alert"></p><button type="submit">Request callback</button><p data-callback-status role="status" aria-live="polite"></p></form>',
     );
   }
+  function callbackSuccess() {
+    return '<div class="callback-success" role="status"><p>Thank you. Your callback request has been received.</p>' +
+      (enquiryChatURL ? '<a class="portal-whatsapp-chat" href="' + e(enquiryChatURL) + '" target="_blank" rel="noopener noreferrer">Continue on WhatsApp</a><p>Open the company chat, then tap Send in WhatsApp to start. This does not unlock buyer documents.</p>' : '') + '</div>';
+  }
   async function requestCallback(form) {
     if (working || enquiryWorking || enquirySent) return;
     const values = Object.fromEntries(new FormData(form));
-    enquiryDraft = { name: values.name.trim(), phone: values.phone.trim(), budget: values.budget.trim(), whatsappBrochure: form.elements.whatsappBrochure.checked };
+    enquiryDraft = { name: values.name.trim(), phone: values.phone.trim(), budget: values.budget.trim(), whatsappBrochure: form.elements.whatsappBrochure.checked, whatsappEnquiry: form.elements.whatsappEnquiry?.checked === true };
     for (const el of form.querySelectorAll("[data-callback-error]")) el.textContent = "";
     for (const el of form.querySelectorAll("[aria-invalid]")) el.removeAttribute("aria-invalid");
     const showError = (name, message) => {
@@ -190,10 +196,11 @@
     status.textContent = "Submitting your callback request…";
     try {
       // This action never uses buyer login or creates a portal ticket.
-      await call({ op: "enquiry", ...enquiryDraft, submission: enquiryRequest.submission });
+      const accepted = await call({ op: "enquiry", ...enquiryDraft, submission: enquiryRequest.submission });
+      try { const url = new URL(accepted.whatsappURL); enquiryChatURL = url.protocol === "https:" && url.hostname === "wa.me" ? url.href : ""; } catch { enquiryChatURL = ""; }
       enquirySent = true;
-      enquiryDraft = { name: "", phone: "", budget: "", whatsappBrochure: false };
-      form.outerHTML = '<p class="callback-success" role="status">Thank you. Your callback request has been received.</p>';
+      enquiryDraft = { name: "", phone: "", budget: "", whatsappBrochure: false, whatsappEnquiry: false };
+      form.outerHTML = callbackSuccess();
     } catch (error) {
       status.textContent = "";
       controls.forEach(el => el.disabled = false);

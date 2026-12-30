@@ -99,3 +99,6 @@
 !workspace-whatsapp.js
 !local-voice.js
 !google-signin.js
+
+!gemini-qualification.js
+!whatsapp-qualification.js

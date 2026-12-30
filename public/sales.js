@@ -122,6 +122,7 @@ function inbox() {
       "</p></details>"
     : "";
   const canType = t && (t.channel === "Pilot" || t.mode === "Human");
+  const qualification = profile.qualification && (!profile.enquiryLink || (!profile.enquiryLinkBlocked && profile.qualification.enquiry === profile.enquiryLink.enquiry)) ? '<article><h4>Confirmed property enquiry requirements</h4><p>Enquiry #' + esc(profile.qualification.enquiry) + ' · Chat: ' + esc(profile.qualification.status || 'Open') + '</p>' + Object.entries(profile.qualification.facts || {}).map(([field,value]) => '<p><strong>' + esc(({bhk:'BHK',budgetRange:'Budget / range',unitPreference:'Unit preference',purchaseTimeline:'Purchase timeline',visitInterest:'Visit interest'})[field] || field) + ':</strong> ' + esc(value) + '</p>').join('') + '</article>' : '';
   const composer = canType
     ? `<form data-sales="compose"><div class="tools">${t.channel === "Pilot" && t.mode === "Human" ? choose("Send as", "sender", ["Buyer", "Staff"]) : "<small>" + (t.channel === "Pilot" ? "Simulate buyer" : "Staff reply") + "</small>"}${t.channel === "Pilot" ? '<label class="voice">Voice note<input aria-label="Voice note" type="file" accept="audio/*" id="audio-note"></label>' : ""}</div><div class="tools"><input type="text" name="text" maxlength="2000" required autocomplete="off" placeholder="${t.mode === "Stopped" ? "Type START to opt in" : "Ask about a project or request a visit…"}"><button>Send →</button></div></form>`
     : "";
@@ -138,7 +139,7 @@ function inbox() {
     library +
     '</div><article class="chat">' +
     (t
-      ? meta +
+      ? meta + qualification +
         '<div class="messages">' +
         (bubbles ||
           "<p>Send a simulated buyer message below. These chats create CRM records in this workspace.</p>") +

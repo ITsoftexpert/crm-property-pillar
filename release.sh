@@ -18,5 +18,6 @@ zip -q "$target" google-signin.js google-signin-test.js "Start Pillar Google.cmd
 zip -q "$target" lead-integrations.js lead-adapters.js lead-integration-schema.js lead-integrations-test.js setup-lead-integrations.mjs PHASE2-LEAD-INTAKE.md compose.lead-intake.yaml
 zip -q "$target" workspace-search-console.js workspace-search-console-test.js
 zip -q "$target" finance-schema.js finance-http.js finance-adapters.js finance-integrations.js finance-integrations-test.js payment-setup.js partner-website-adapter.mjs PHASE3-FINANCE.md DEMO-TESTING.md
+zip -q "$target" gemini-qualification.js whatsapp-qualification.js whatsapp-qualification-test.js
 unzip -tq "$target"
 shasum -a 256 "$target" > "$target.sha256"

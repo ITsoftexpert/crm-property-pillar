@@ -14,6 +14,7 @@ export function whatsapp({
   dispatchTemplates,
   current = () => true,
   canReply = () => true,
+  canSendTurn = () => true,
 }) {
   db.exec(
     "CREATE TABLE IF NOT EXISTS wa_contact(thread INTEGER PRIMARY KEY,phone TEXT,number TEXT)",
@@ -172,6 +173,7 @@ export function whatsapp({
               voice: m.type === "audio",
               failed,
               text,
+              providerTimestamp: Number(m.timestamp) * 1000,
               contextMessage: typeof m.context?.id === "string" && m.context.id.length <= 512 ? m.context.id : null,
             },
             m.id,
@@ -204,17 +206,17 @@ export function whatsapp({
       if (!r) return;
       const eligible =
         current() && allowed(firm) &&
-        canReply(r.phone) &&
+        canReply(r.phone) && canSendTurn(r) &&
         r.number === number &&
         r.phone === r.current &&
         !r.paused &&
         r.plan !== "Free" &&
         (!r.expires || r.expires > now()) &&
-        now() - r.received < 22 * 3600000 &&
+        now() - r.received < (r.origin?.startsWith("Gemini") ? 24 : 22) * 3600000 &&
         now() - r.at < 5 * 60000 &&
         (r.role === "Staff"
           ? r.mode === "Human"
-          : r.mode === "Auto" && !["Lost", "Booked"].includes(r.stage)) &&
+          : (r.mode === "Auto" || (r.mode === "Human" && r.origin === "Gemini handoff")) && !["Lost", "Booked"].includes(r.stage)) &&
         (r.role !== "Follow-up" ||
           (r.consent &&
             !one(

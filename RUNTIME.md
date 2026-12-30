@@ -335,3 +335,79 @@ For hosted reverse proxies, exclude the **/oauth/search-console** query string f
 **Growth Hub -> Campaigns** is the default workspace tab and retains the existing campaign creation, Enable seo service checkbox, campaign sub-tabs and campaign-specific manual/monthly SEO snapshots. **Growth Hub -> SEO** opens the workspace's saved Google Search Console report without creating a campaign. Direct/reloadable URL: **/growth-hub#seo**. The report shows the selected property, editable date filters, Web type, explicit **Sync**, last request status and the last successful report's own property, dates, timestamp and four metrics. Opening this tab or **Refresh report** only reads saved Pillar state; Google is called only by an explicit Sync from this report (or an explicit Check connection/Connect Google from setup). Unsynced date drafts stay separate from saved report metadata and clear on workspace switch/sign-out. An in-flight result is ignored after a workspace/session transition.
 
 **Integrations -> Google Search Console** now contains connection setup only: status, instructions, redirect URI, encrypted OAuth settings, Connect Google, authorized property selection, Check connection and Disconnect. **View SEO report** opens the workspace SEO tab directly. Missing setup in SEO links back to **/integrations#google-search-console**. No OAuth/backend/API/storage change or migration is required, and existing Google connections and reports do not need reconnection. Owner, tenant and existing Growth Hub workspace access checks remain in place. The change does not read/update the live workspace database or trigger a live sync during verification.
+
+
+### Workspace WhatsApp enquiry qualification (Gemini)
+
+Provider delivery remains the existing workspace Meta Cloud API; this is separate from
+Platform Signup Delivery, Buyer Portal OTP, and brochure consent. No schema upgrade is
+needed: enquiry facts and jobs use existing tenant-scoped op_records. The added runtime
+dependency is @google/genai (pinned in package.json and package-lock.json).
+
+Server-only configuration: GEMINI_API_KEY and optional GEMINI_MODEL (default
+gemini-3.5-flash-lite). Supply the key privately to the Node process; never put it in a
+public form, source file, Git, browser storage, or request log. Restart the backend after
+changing server environment. The Interactions request uses store:false, a bounded
+timeout, and no SDK retries. It sends only the selected enquiry's redacted conversation,
+confirmed requirements, and current published project/inventory data. Model and provider
+uncertainty require staff review; no automatic retry. Usage records are an accounting
+basis, not an automatic credit charge or billing change.
+
+Owner setup: Integrations → Workspace WhatsApp. Save the workspace's Meta sender,
+Messaging Account ID, access token, App Secret, webhook verify token and authorized test
+numbers using existing encrypted storage. Check approved templates to verify ownership
+and the company's display phone, then enable AI Sales replies. In Gemini enquiry
+qualification, enable website enquiry qualification and save (default idle close: 30
+minutes; owner can choose 1–1440). Saving never sends a message. An active entitled
+workspace and existing hosted owner/MFA safeguards remain required.
+
+Optional automatic welcome: create an approved, short text-only enquiry template, with
+only {{1}} for the published project name (no header/buttons). For example: “Hi, thanks
+for your enquiry about {{1}}. What would you like to know about the project?” Enter its
+exact name and language in qualification settings, save, Check approved templates, then
+enable Enquiry welcome. It uses its own unchecked website opt-in. No consent means no
+automatic welcome; callback saving and the Continue on WhatsApp link still work.
+Template approval, API acceptance and confirmed phone delivery are separate checks.
+
+The public callback remains POST /api/portal (op enquiry, published slug). Its success
+screen links to the verified company wa.me phone with project name and an opaque
+enquiry reference; the buyer must tap Send in WhatsApp. The reference alone grants no
+portal access. Buyer OTP and private document permissions remain unchanged. Duplicate
+submission IDs reuse the enquiry. Separate later enquiries follow existing repeat-lead
+behavior and get separate references; each welcome is keyed by saved enquiry ID.
+
+Meta webhook: use the exact /whatsapp/<workspace-id> URL shown in the owner card, on the
+existing trusted public HTTPS ingress for real delivery. Subscribe the app to messages
+for the correct Messaging Account/Phone Number ID and verify signed callbacks with the
+saved App Secret. Localhost alone cannot receive Meta callbacks. Configure/verify your
+existing ingress separately; this change opens no tunnel. Retain status receipts to
+distinguish Accepted, Sent, Delivered, Read and Failed. Never log OTPs or webhook bodies.
+
+AI Sales → Inbox shows confirmed property enquiry requirements, with a CRM timeline
+entry identifying project/enquiry; Integrations shows enquiry/welcome outcomes and
+model token usage. Incoming Meta message IDs deduplicate the model job, facts update,
+and reply. Reply context and the opaque enquiry reference select the exact enquiry;
+ambiguous projects prompt a choice. STOP and staff takeover win over queued work.
+Replies use the buyer's incoming 24-hour window. No free-form send outside that window.
+Idle closure is one per session, cancelled by a new reply, staff follow-up, takeover or
+STOP; expired windows are closed internally without a message. No deal is marked Lost.
+An already closed chat ignores thanks/emoji echoes and reopens for a substantive message.
+Visit interest is saved, but visits/bookings still require the existing confirmed flows.
+
+Offline checks: npm.cmd run test:qualification; existing workspace-whatsapp-test.js,
+phase19-test.js, phase20-test.js and phase21-test.js cover surrounding flows. These use
+mock providers and isolated databases; they do not prove live Gemini/Meta delivery.
+
+
+Enquiry-link integrity: a managed Gemini thread stores a server-verified enquiryLink
+(workspace, buyer, sender, exact enquiry/project, generation and signed Meta event time).
+Follow-ups keep that link. Quoted replies cannot override it; only a valid, newer Ref
+can switch enquiries. Without a verified link, multiple same-project matches require
+the buyer's exact callback Ref; a cached legacy enquiry number is insufficient. Invalid
+or foreign Refs pause qualification until a valid Ref is supplied. Duplicate and older
+events do not reactivate earlier contexts. Same-second conflicting switches are ignored
+conservatively; resend the intended Ref as a newer message. Worker commit, idle closing
+and outbound dispatch recheck the same link generation. A context change suppresses an
+old queued/in-flight result, including an A → B → A switch. No database schema change
+or past-data cleanup is run. Existing ambiguous legacy threads must resend a valid Ref
+after the normal backend restart. Interest alone does not create a site visit booking.
